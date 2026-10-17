@@ -13,12 +13,11 @@ import (
 var (
 	once           sync.Once
 	initErr        error
-	onnxInitialized bool
 )
 
 // QueryInstruction is prepended to search queries only — never to indexed
 // document chunks — per BGE s2p retrieval guidance.
-const QueryInstruction = "Represent this sentence for searching relevant passages:"
+const QueryInstruction = "Represent this sentence for searching relevant passages: "
 
 // Embedder converts text to embeddings using an ONNX model.
 type Embedder interface {
@@ -42,9 +41,6 @@ type onnxEmbedder struct {
 func New(modelDir string, batchSize int) (Embedder, error) {
 	once.Do(func() {
 		initErr = ort.InitializeEnvironment()
-		if initErr == nil {
-			onnxInitialized = true
-		}
 	})
 
 	if initErr != nil {
@@ -80,13 +76,13 @@ func New(modelDir string, batchSize int) (Embedder, error) {
 
 // EmbedText embeds document chunks (no instruction prefix), batched internally.
 func (e *onnxEmbedder) EmbedText(ctx context.Context, texts []string) ([][]float32, error) {
-	return e.embedBatched(ctx, texts, false)
+	return e.embedBatched(ctx, texts)
 }
 
 // EmbedQuery embeds one search query (instruction prepended internally).
 func (e *onnxEmbedder) EmbedQuery(ctx context.Context, query string) ([]float32, error) {
 	fullQuery := QueryInstruction + query
-	embeddings, err := e.embedBatched(ctx, []string{fullQuery}, false)
+	embeddings, err := e.embedBatched(ctx, []string{fullQuery})
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +100,7 @@ func (e *onnxEmbedder) Close() error {
 	return nil
 }
 
-func (e *onnxEmbedder) embedBatched(ctx context.Context, texts []string, addInstruction bool) ([][]float32, error) {
+func (e *onnxEmbedder) embedBatched(ctx context.Context, texts []string) ([][]float32, error) {
 	var allEmbeddings [][]float32
 
 	for i := 0; i < len(texts); i += e.batchSize {
