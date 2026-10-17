@@ -8,20 +8,18 @@ import (
 
 // SearchResult represents a search result with score and metadata.
 type SearchResult struct {
-	ChunkID  string
-	Score    float64
-	Metadata map[string]interface{}
+	Filepath string  `json:"filepath"` // relative to index root, "/\" separators
+	ChunkID  int     `json:"chunk_id"` // per-file chunk index, 0-based
+	Snippet  string  `json:"snippet"`  // first 200 characters of Content
+	Score    float32 `json:"score"`    // cosine similarity from Qdrant
 }
 
 // ChunkRecord holds chunk data for storage.
 type ChunkRecord struct {
-	ChunkID  string
-	Text     string
-	Vector   []float32
-	Filepath string
-	Offset   int
-	Length   int
-	Metadata map[string]string
+	Filepath string   // relative to index root, "/\" separators
+	ChunkID  int      // per-file chunk index, 0-based
+	Content  string   // raw chunk text (un-truncated)
+	Vector   []float32 // exactly 384 dims
 }
 
 // ErrChunkNotFound is returned when a chunk is not found.
@@ -29,10 +27,17 @@ var ErrChunkNotFound = errors.New("chunk not found")
 
 // Engine interface for storage operations.
 type Engine interface {
-	EnsureCollection(ctx context.Context, collectionName string) error
-	Search(ctx context.Context, queryVector []float32, limit int) ([]SearchResult, error)
-	GetChunk(ctx context.Context, chunkID string) (*ChunkRecord, error)
-	Insert(ctx context.Context, record *ChunkRecord) error
+	// EnsureCollection creates the collection if it does not exist.
+	EnsureCollection(ctx context.Context) error
+	// Search runs a dense-vector top-k search and returns ranked results.
+	Search(ctx context.Context, vector []float32, limit int) ([]SearchResult, error)
+	// GetChunk returns the exact stored content for (filepath, chunkID).
+	// It must return ErrChunkNotFound when no such chunk is indexed.
+	GetChunk(ctx context.Context, filepath string, chunkID int) (string, error)
+	// Insert upserts a batch of chunks. Point IDs are deterministic
+	// functions of (Filepath, ChunkID), so re-inserting the same pair is idempotent.
+	Insert(ctx context.Context, records []ChunkRecord) error
+	// DeleteFile removes every chunk stored under `filepath` (no-op if none).
 	DeleteFile(ctx context.Context, filepath string) error
 	Close() error
 }

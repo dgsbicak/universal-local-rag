@@ -83,5 +83,9 @@ func getEnvInt(key string, defaultValue int) int {
 }
 
 func getEnvString(key string, defaultValue string) string {
-	return os.Getenv(key)
+	val := os.Getenv(key)
+	if val == "" {
+		return defaultValue
+	}
+	return val
 }
