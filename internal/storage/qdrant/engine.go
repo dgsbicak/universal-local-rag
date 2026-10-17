@@ -94,6 +94,7 @@ func (q *QdrantEngine) GetChunk(ctx context.Context, filepath string, chunkID in
 	res, err := q.client.Get(ctx, &qdrant.GetPoints{
 		CollectionName: "embeddings",
 		Ids:            []*qdrant.PointId{qdrant.NewIDNum(id)},
+		WithPayload:    qdrant.NewWithPayload(true),
 	})
 	if err != nil {
 		return "", err
