@@ -1,11 +1,22 @@
 // Package chunker provides text chunking functionality.
 package chunker
 
+import (
+	"unicode/utf8"
+)
+
 // ChunkResult represents a chunk of text with metadata.
 type ChunkResult struct {
 	Text   string
 	Offset int
 	Length int
+}
+
+// Chunker splits text into overlapping chunks.
+type Chunker struct {
+	chunkSize int
+	overlap   int
+	minTokens int
 }
 
 // NewChunker creates a new chunker instance.
@@ -17,31 +28,50 @@ func NewChunker(chunkSize, overlap int) *Chunker {
 	}
 }
 
-// Chunker splits text into overlapping chunks.
-type Chunker struct {
-	chunkSize int
-	overlap   int
-	minTokens int
+// SplitText divides input text into overlapping chunks based on rune count.
+func (c *Chunker) SplitText(text string) []ChunkResult {
+	return c.splitTextRobust(text)
 }
 
-// SplitText divides input text into fixed-size byte chunks.
-func (c *Chunker) SplitText(text string) []ChunkResult {
-	if len(text) == 0 {
+func (c *Chunker) splitTextRobust(text string) []ChunkResult {
+	runes := []rune(text)
+	numRunes := len(runes)
+	if numRunes == 0 {
 		return nil
 	}
-	var results []ChunkResult
-	start := 0
-	for start < len(text) {
-		end := start + c.chunkSize
-		if end > len(text) {
-			end = len(text)
-		}
-		results = append(results, ChunkResult{
-			Text:   text[start:end],
-			Offset: start,
-			Length: end - start,
-		})
-		start += c.chunkSize - c.overlap
+
+	// Pre-calculate byte offsets for each rune position
+	byteOffsets := make([]int, numRunes+1)
+	currentByte := 0
+	for i, r := range runes {
+		byteOffsets[i] = currentByte
+		currentByte += utf8.RuneLen(r)
 	}
+	byteOffsets[numRunes] = currentByte
+
+	var results []ChunkResult
+	startRune := 0
+
+	for startRune < numRunes {
+		endRune := startRune + c.chunkSize
+		if endRune > numRunes {
+			endRune = numRunes
+		}
+
+		startByte := byteOffsets[startRune]
+		endByte := byteOffsets[endRune]
+
+		results = append(results, ChunkResult{
+			Text:   text[startByte:endByte],
+			Offset: startByte,
+			Length: endByte - startByte,
+		})
+
+		if c.overlap >= c.chunkSize {
+			break
+		}
+		startRune += c.chunkSize - c.overlap
+	}
+
 	return results
 }

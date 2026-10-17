@@ -1,0 +1,13 @@
+/qdrant_data/
+bin/
+lib/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.out
+*.test
+*.prof
+vendor/
+.env
