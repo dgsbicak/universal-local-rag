@@ -55,6 +55,7 @@ func (q *QdrantEngine) Search(ctx context.Context, vector []float32, limit int) 
 		CollectionName: "embeddings",
 		Query:          qdrant.NewQuery(vector...),
 		Limit:          &limit64,
+		WithPayload:    qdrant.NewWithPayload(true),
 	})
 	if err != nil {
 		return nil, err
