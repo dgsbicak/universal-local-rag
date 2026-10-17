@@ -21,7 +21,7 @@ type Config struct {
 	// Storage settings
 	DatabaseName string `env:"DATABASE_NAME" envDefault:"local-rag"`
 	QdrantHost   string `env:"QDRANT_HOST" envDefault:"localhost"`
-	QdrantPort   int    `env:"QDRANT_PORT" envDefault:"6333"`
+	QdrantPort   int    `env:"QDRANT_PORT" envDefault:"6334"`
 	DatabasePath string `env:"DATABASE_PATH" envDefault:"./data"`
 
 	// MCP server settings
@@ -42,7 +42,7 @@ func LoadFromEnv() (*Config, error) {
 
 		DatabaseName: getEnvString("DATABASE_NAME", "local-rag"),
 		QdrantHost:   getEnvString("QDRANT_HOST", "localhost"),
-		QdrantPort:   getEnvInt("QDRANT_PORT", 6333),
+		QdrantPort:   getEnvInt("QDRANT_PORT", 6334),
 		DatabasePath: getEnvString("DATABASE_PATH", "./data"),
 
 		ServerPort: getEnvInt("SERVER_PORT", 8080),
