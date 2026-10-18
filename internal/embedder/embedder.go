@@ -100,6 +100,7 @@ type onnxEmbedder struct {
 	maxSeqLen        int
 	modelDimensions  int
 	queryInstruction string
+	modelType        string
 }
 
 // New creates a new Embedder based on the provided configuration.
@@ -138,7 +139,11 @@ func createOnnxEmbedder(cfg *config.Config) (Embedder, error) {
 		postProcessor = &MeanPoolingPostProcessor{}
 	}
 
-	session, err := onnxruntime.NewDynamicAdvancedSession(modelPath, []string{"input_ids", "attention_mask", "token_type_ids"}, []string{"last_hidden_state"}, nil)
+	inputNames := []string{"input_ids", "attention_mask"}
+	if cfg.ModelType != "ultrabert" {
+		inputNames = append(inputNames, "token_type_ids")
+	}
+	session, err := onnxruntime.NewDynamicAdvancedSession(modelPath, inputNames, []string{"last_hidden_state"}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create ONNX session: %w", err)
 	}
@@ -151,6 +156,7 @@ func createOnnxEmbedder(cfg *config.Config) (Embedder, error) {
 		maxSeqLen:        cfg.MaxSeqLen,
 		modelDimensions:  cfg.ModelDimensions,
 		queryInstruction: cfg.QueryInstruction,
+		modelType:        cfg.ModelType,
 	}, nil
 }
 
@@ -236,8 +242,10 @@ func (e *onnxEmbedder) embedBatch(ctx context.Context, texts []string) ([][]floa
 	if err := ioBinding.BindInput("attention_mask", attentionMaskTensor); err != nil {
 		return nil, fmt.Errorf("failed to bind attention_mask: %w", err)
 	}
-	if err := ioBinding.BindInput("token_type_ids", typeIDTensor); err != nil {
-		return nil, fmt.Errorf("failed to bind token_type_ids: %w", err)
+	if e.modelType != "ultrabert" {
+		if err := ioBinding.BindInput("token_type_ids", typeIDTensor); err != nil {
+			return nil, fmt.Errorf("failed to bind token_type_ids: %w", err)
+		}
 	}
 	if err := ioBinding.BindOutput("last_hidden_state", outputTensor); err != nil {
 		return nil, fmt.Errorf("failed to bind last_hidden_state: %w", err)

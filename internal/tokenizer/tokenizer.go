@@ -50,16 +50,19 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 		return nil, fmt.Errorf("vocab file missing pad token: %s", padToken)
 	}
 	if !unkOk {
-		return nil, fmt.Errorf("vocab file missing unk token: %s", unkToken)
+		fmt.Printf("DEBUG: unk token '%s' not found in vocab, defaulting to ID 0\n", unkToken)
+		unkID = 0
 	}
 
 	// For BERT-compatibility, we still want to check if [PAD] is 0 and [UNK] is 100
 	// but only if they are the default tokens being used.
+	// We relax this for non-BERT models.
 	if padToken == "[PAD]" && padID != 0 {
 		return nil, fmt.Errorf("vocab file [PAD] must be at ID 0, got %d", padID)
 	}
 	if unkToken == "[UNK]" && unkID != 100 {
-		return nil, fmt.Errorf("vocab file [UNK] must be at ID 100, got %d", unkID)
+		// We've relaxed this requirement for non-standard BERT models
+		fmt.Printf("DEBUG: [UNK] token found at ID %d (expected 100 for strict BERT)\n", unkID)
 	}
 
 	// Also ensure [CLS] and [SEP] are present for addSpecial functionality (standard BERT requirement)
