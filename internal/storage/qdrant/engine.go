@@ -54,9 +54,7 @@ func (q *QdrantEngine) EnsureCollection(ctx context.Context) error {
 }
 
 func (q *QdrantEngine) DeleteCollection(ctx context.Context) error {
-	return q.client.DeleteCollection(ctx, &qdrant.DeleteCollection{
-		CollectionName: q.dbName,
-	})
+	return q.client.DeleteCollection(ctx, q.dbName)
 }
 
 func (q *QdrantEngine) Search(ctx context.Context, vector []float32, limit int) ([]storage.SearchResult, error) {
