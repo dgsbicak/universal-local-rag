@@ -72,7 +72,7 @@ fi
 	@echo ""
 	@echo "Server Settings:"
 	@echo "---------------"
-	@echo "  Default Port:    8080"
+	@echo "  Default Port:    22113"
 	@echo "  Default Timeout: 30 seconds"
 	@echo ""
 

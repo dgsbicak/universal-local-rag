@@ -52,7 +52,7 @@ func TestLoadFromEnv_DefaultValues(t *testing.T) {
 		{"QDRANT_HOST", "QDRANT_HOST", "localhost"},
 		{"QDRANT_PORT", "QDRANT_PORT", 6334},
 		{"DATABASE_NAME", "DATABASE_NAME", "embeddings"},
-		{"SERVER_PORT", "SERVER_PORT", 8080},
+		{"SERVER_PORT", "SERVER_PORT", 22113},
 		{"TIMEOUT_SECONDS", "TIMEOUT_SECONDS", 30},
 		{"SUPPORTED_EXTENSIONS", "SUPPORTED_EXTENSIONS", []string{".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html"}},
 		{"MAX_SEARCH_LIMIT", "MAX_SEARCH_LIMIT", 20},
@@ -159,10 +159,10 @@ func clearEnvVars() {
 
 func TestGetEnvInt_ParseErrors(t *testing.T) {
 	tests := []struct {
-		name         string
-		envValue     string
-		expected     int
-		description  string
+		name        string
+		envValue    string
+		expected    int
+		description string
 	}{
 		{"ValidZero", "0", 0, "Zero value should parse"},
 		{"ValidPositive", "12345", 12345, "Positive integer should parse"},
@@ -211,9 +211,9 @@ func TestGetEnvString(t *testing.T) {
 
 func TestGetEnvStringSlice(t *testing.T) {
 	tests := []struct {
-		name       string
-		envValue   string
-		expected   []string
+		name        string
+		envValue    string
+		expected    []string
 		description string
 	}{
 		{"Empty", "", []string{".md", ".txt"}, "Empty returns default slice"},
@@ -226,7 +226,7 @@ func TestGetEnvStringSlice(t *testing.T) {
 			defer os.Unsetenv("TEST_STRING_SLICE_VAR")
 
 			result := getEnvStringSlice("TEST_STRING_SLICE_VAR", []string{".md", ".txt"})
-			
+
 			if len(result) != len(tt.expected) {
 				t.Errorf("%s: expected %d items, got %d - %s", tt.name, len(tt.expected), len(result), tt.description)
 				return

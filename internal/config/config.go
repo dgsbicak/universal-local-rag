@@ -35,7 +35,7 @@ type Config struct {
 	TimeoutSeconds int
 
 	// Memory settings
-	MaxStoreChars    int
+	MaxStoreChars int
 
 	// Search/Indexing settings
 	SupportedExtensions []string
@@ -65,9 +65,9 @@ func LoadFromEnv() (*Config, error) {
 		QdrantPort:   getEnvInt("QDRANT_PORT", 6334),
 		DatabaseName: getEnvString("DATABASE_NAME", "embeddings"),
 
-		ServerPort:     getEnvInt("SERVER_PORT", 8080),
+		ServerPort:     getEnvInt("SERVER_PORT", 22113),
 		TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),
-		MaxStoreChars:    getEnvInt("MAX_STORE_CHARS", 100000),
+		MaxStoreChars:  getEnvInt("MAX_STORE_CHARS", 100000),
 
 		SupportedExtensions: getEnvStringSlice("SUPPORTED_EXTENSIONS", []string{".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html"}),
 		MaxSearchLimit:      getEnvInt("MAX_SEARCH_LIMIT", 20),
