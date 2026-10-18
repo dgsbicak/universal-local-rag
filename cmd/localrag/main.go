@@ -33,7 +33,16 @@ func main() {
 
 	switch command {
 	case "serve":
-		runServe(cfg)
+		transport := "stdio"
+		for i, arg := range os.Args[2:] {
+			if arg == "-t" || arg == "--transport" {
+				if i+1 < len(os.Args[2:]) {
+					transport = os.Args[2:][i+1]
+				}
+				break
+			}
+		}
+		runServe(cfg, transport)
 	case "index":
 		if len(os.Args) < 3 {
 			log.Fatal("Usage: localrag index <directory>")
@@ -45,7 +54,7 @@ func main() {
 	}
 }
 
-func runServe(cfg *config.Config) {
+func runServe(cfg *config.Config, transport string) {
 	// Setup dependencies for the server
 	// 1. Embedder
 	e, err := embedder.New(cfg)
@@ -65,7 +74,7 @@ func runServe(cfg *config.Config) {
 	}
 
 	server := mcpserver.New(cfg, e, s)
-	if err := server.Run(); err != nil {
+	if err := server.Run(transport); err != nil {
 		log.Fatalf("Server error: %v", err)
 	}
 }

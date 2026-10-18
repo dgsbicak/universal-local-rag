@@ -42,6 +42,12 @@ To make your indexed data available to an LLM, start the MCP server.
 ./localrag serve
 ```
 
+**Optional - SSE Transport:**
+To run the server in SSE mode (suitable for long-running background services):
+```bash
+./localrag serve -t sse
+```
+
 Once running, the server is ready to accept requests from MCP-compatible clients.
 
 
@@ -64,7 +70,9 @@ Cline manages its MCP servers through a configuration file.
   "mcpServers": {
     "local-rag": {
       "command": "/absolute/path/to/your/localrag",
-      "args": ["serve"],
+      "args": ["serve", "-t", "sse"],
+      "transport": "sse",
+      "url": "http://localhost:8080/sse",
       "env": {
         "MODEL_PATH": "/absolute/path/to/your/model.onnx",
         "QDRANT_HOST": "localhost",
@@ -111,7 +119,9 @@ Add an entry to the `mcpServers` section of the JSON file:
   "mcpServers": {
     "local-rag": {
       "command": "/absolute/path/to/your/localrag",
-      "args": ["serve"],
+      "args": ["serve", "-t", "sse"],
+      "transport": "sse",
+      "url": "http://localhost:8080/sse",
       "env": {
         "MODEL_PATH": "/absolute/path/to/your/model.onnx",
         "QDRANT_HOST": "localhost",
@@ -134,5 +144,46 @@ You can now ask Claude questions about your local files. For example:
 - *"What does the `runServe` function do in `main.go`?"*
 - *"Summarize my notes on project architecture from the `notes/` directory."*
 - *"Find all instances where I mentioned 'security' in my markdown files."*
+
+## Running as a Systemd Service (Recommended)
+
+For a more robust experience, you can run the `localrag` server as a background systemd service. This ensures the server stays running and restarts automatically if it crashes.
+
+### Step 1: Create a Service File
+Create a file at `/etc/systemd/system/localrag.service` (or `~/.config/systemd/user/localrag.service` for a user service):
+
+```ini
+[Unit]
+Description=Local RAG MCP Server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/absolute/path/to/your/localrag serve -t sse
+Restart=always
+Environment=MODEL_PATH=/absolute/path/to/your/model.onnx
+Environment=QDRANT_HOST=localhost
+Environment=QDRANT_PORT=6334
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Step 2: Enable and Start the Service
+
+Run the following commands:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable localrag
+sudo systemctl start localrag
+```
+
+You can check the status using:
+```bash
+sudo systemctl status localrag
+```
+
+The server will now be accessible at `http://localhost:8080/sse`. Update your Cline or Claude Desktop configurations accordingly.
+
 
 Claude will automatically use the `search_knowledge_base` tool provided by the server to find the relevant information and answer your question.

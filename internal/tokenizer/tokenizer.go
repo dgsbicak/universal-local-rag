@@ -20,7 +20,7 @@ type Tokenizer struct {
 
 // NewFromVocabFile loads a BERT vocab.txt and builds the WordPiece table.
 func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken string) (*Tokenizer, error) {
-	fmt.Printf("DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s'\n", padToken, unkToken)
+	fmt.Fprintf(os.Stderr, "DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s'\n", padToken, unkToken)
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open vocab file: %w", err)
@@ -50,7 +50,7 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 		return nil, fmt.Errorf("vocab file missing pad token: %s", padToken)
 	}
 	if !unkOk {
-		fmt.Printf("DEBUG: unk token '%s' not found in vocab, defaulting to ID 0\n", unkToken)
+		fmt.Fprintf(os.Stderr, "DEBUG: unk token '%s' not found in vocab, defaulting to ID 0\n", unkToken)
 		unkID = 0
 	}
 
@@ -62,7 +62,7 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 	}
 	if unkToken == "[UNK]" && unkID != 100 {
 		// We've relaxed this requirement for non-standard BERT models
-		fmt.Printf("DEBUG: [UNK] token found at ID %d (expected 100 for strict BERT)\n", unkID)
+		fmt.Fprintf(os.Stderr, "DEBUG: [UNK] token found at ID %d (expected 100 for strict BERT)\n", unkID)
 	}
 
 	// Also ensure [CLS] and [SEP] are present for addSpecial functionality (standard BERT requirement)
