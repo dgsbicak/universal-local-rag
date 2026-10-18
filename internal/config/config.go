@@ -1,10 +1,11 @@
-// Package config provides configuration loading and management for local-rag-mcp.
 package config
 
 import (
-	"fmt"
 	"os"
 	"strconv"
+	"strings"
+
+	"github.com/joho/godotenv"
 )
 
 // Config holds all application configuration options.
@@ -15,9 +16,14 @@ type Config struct {
 	MinTokensPerChunk int
 
 	// Embedder settings
-	ModelPath       string
-	MaxBatchSize    int
-	ModelDimensions int
+	ModelPath        string
+	ModelType        string // "bge", "ultrabert"
+	MaxBatchSize     int
+	ModelDimensions  int
+	MaxSeqLen        int
+	QueryInstruction string
+	PadToken         string
+	UnkToken         string
 
 	// Storage settings
 	QdrantHost   string
@@ -27,18 +33,30 @@ type Config struct {
 	// Server settings
 	ServerPort     int
 	TimeoutSeconds int
+
+	// Search/Indexing settings
+	SupportedExtensions []string
+	MaxSearchLimit      int
 }
 
-// LoadFromEnv loads configuration from environment variables.
+// LoadFromEnv loads configuration from environment variables, optionally from a .env file.
 func LoadFromEnv() (*Config, error) {
+	// Attempt to load .env file; if it doesn't exist, we just proceed with existing env vars.
+	_ = godotenv.Load()
+
 	return &Config{
 		ChunkSize:         getEnvInt("CHUNK_SIZE", 1024),
 		ChunkOverlap:      getEnvInt("CHUNK_OVERLAP", 128),
 		MinTokensPerChunk: getEnvInt("MIN_TOKENS_PER_CHUNK", 64),
 
-		ModelPath:       getEnvString("MODEL_PATH", fmt.Sprintf("%s/.cache/universal-local-rag/models/bge-small-en-v1.5", os.Getenv("HOME"))),
-		MaxBatchSize:    getEnvInt("MAX_BATCH_SIZE", 10),
-		ModelDimensions: getEnvInt("MODEL_DIMENSIONS", 384),
+		ModelPath:        getEnvString("MODEL_PATH", ""),
+		ModelType:        getEnvString("MODEL_TYPE", "bge"),
+		MaxBatchSize:     getEnvInt("MAX_BATCH_SIZE", 10),
+		ModelDimensions:  getEnvInt("MODEL_DIMENSIONS", 384),
+		MaxSeqLen:        getEnvInt("MAX_SEQ_LEN", 512),
+		QueryInstruction: getEnvString("QUERY_INSTRUCTION", "Represent this sentence for searching relevant passages: "),
+		PadToken:         getEnvString("PAD_TOKEN", "[PAD]"),
+		UnkToken:         getEnvString("UNK_TOKEN", "[UNK]"),
 
 		QdrantHost:   getEnvString("QDRANT_HOST", "localhost"),
 		QdrantPort:   getEnvInt("QDRANT_PORT", 6334),
@@ -46,6 +64,9 @@ func LoadFromEnv() (*Config, error) {
 
 		ServerPort:     getEnvInt("SERVER_PORT", 8080),
 		TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),
+
+		SupportedExtensions: getEnvStringSlice("SUPPORTED_EXTENSIONS", []string{".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html"}),
+		MaxSearchLimit:      getEnvInt("MAX_SEARCH_LIMIT", 20),
 	}, nil
 }
 
@@ -61,7 +82,6 @@ func (c *Config) LoadFromFlags(flags ConfigFlags) (*Config, error) {
 	return c, nil
 }
 
-// ConfigFlags represents CLI flag values.
 type ConfigFlags struct {
 	ChunkSize    int
 	ChunkOverlap int
@@ -86,4 +106,12 @@ func getEnvString(key string, defaultValue string) string {
 		return defaultValue
 	}
 	return val
+}
+
+func getEnvStringSlice(key string, defaultVals []string) []string {
+	val := os.Getenv(key)
+	if val == "" {
+		return defaultVals
+	}
+	return strings.Split(val, ",")
 }

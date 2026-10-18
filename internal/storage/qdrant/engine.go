@@ -53,6 +53,12 @@ func (q *QdrantEngine) EnsureCollection(ctx context.Context) error {
 	return err
 }
 
+func (q *QdrantEngine) DeleteCollection(ctx context.Context) error {
+	return q.client.DeleteCollection(ctx, &qdrant.DeleteCollection{
+		CollectionName: q.dbName,
+	})
+}
+
 func (q *QdrantEngine) Search(ctx context.Context, vector []float32, limit int) ([]storage.SearchResult, error) {
 	limit64 := uint64(limit)
 	res, err := q.client.Query(ctx, &qdrant.QueryPoints{
@@ -90,6 +96,7 @@ func (q *QdrantEngine) Search(ctx context.Context, vector []float32, limit int) 
 			Score:    p.Score,
 		})
 	}
+
 	return results, nil
 }
 

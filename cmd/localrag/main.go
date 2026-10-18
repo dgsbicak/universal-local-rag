@@ -1,4 +1,3 @@
-// Package main is the entry point for local-rag-mcp.
 package main
 
 import (
@@ -49,7 +48,7 @@ func main() {
 func runServe(cfg *config.Config) {
 	// Setup dependencies for the server
 	// 1. Embedder
-	e, err := embedder.New(cfg.ModelPath, cfg.MaxBatchSize, cfg.ModelDimensions)
+	e, err := embedder.New(cfg)
 	if err != nil {
 		log.Fatalf("Failed to create embedder: %v", err)
 	}
@@ -74,7 +73,7 @@ func runServe(cfg *config.Config) {
 func runIndex(cfg *config.Config, dir string) {
 	// Setup dependencies
 	// 1. Embedder
-	e, err := embedder.New(cfg.ModelPath, cfg.MaxBatchSize, cfg.ModelDimensions)
+	e, err := embedder.New(cfg)
 	if err != nil {
 		log.Fatalf("Failed to create embedder: %v", err)
 	}
@@ -107,7 +106,7 @@ func runIndex(cfg *config.Config, dir string) {
 
 		// Basic extension filtering
 		ext := filepath.Ext(path)
-		if isSupportedExtension(ext) {
+		if isSupportedExtension(ext, cfg.SupportedExtensions) {
 			fmt.Printf("Indexing: %s\n", path)
 			if err := idx.IndexFile(context.Background(), path); err != nil {
 				fmt.Fprintf(os.Stderr, "Error indexing %s: %v\n", path, err)
@@ -122,10 +121,11 @@ func runIndex(cfg *config.Config, dir string) {
 	fmt.Println("Indexing completed successfully.")
 }
 
-func isSupportedExtension(ext string) bool {
-	switch ext {
-	case ".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html":
-		return true
+func isSupportedExtension(ext string, supported []string) bool {
+	for _, s := range supported {
+		if s == ext {
+			return true
+		}
 	}
 	return false
 }

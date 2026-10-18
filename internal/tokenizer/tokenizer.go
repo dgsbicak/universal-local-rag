@@ -10,15 +10,17 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const MaxSeqLen = 512
-
 // Tokenizer converts text into tokens using BERT WordPiece algorithm.
 type Tokenizer struct {
-	vocab map[string]int64
+	vocab      map[string]int64
+	maxSeqLen  int
+	padToken   string
+	unkToken   string
 }
 
 // NewFromVocabFile loads a BERT vocab.txt and builds the WordPiece table.
-func NewFromVocabFile(path string) (*Tokenizer, error) {
+func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken string) (*Tokenizer, error) {
+	fmt.Printf("DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s'\n", padToken, unkToken)
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open vocab file: %w", err)
@@ -40,32 +42,41 @@ func NewFromVocabFile(path string) (*Tokenizer, error) {
 		return nil, fmt.Errorf("failed to read vocab file: %w", err)
 	}
 
-	// Requirement: [PAD]=0, [UNK]=100 must exist.
-	padID, ok := vocab["[PAD]"]
-	if !ok {
-		return nil, fmt.Errorf("vocab file missing [PAD]")
+	// Check for required tokens
+	padID, padOk := vocab[padToken]
+	unkID, unkOk := vocab[unkToken]
+
+	if !padOk {
+		return nil, fmt.Errorf("vocab file missing pad token: %s", padToken)
 	}
-	if padID != 0 {
-		return nil, fmt.Errorf("vocab file [PAD] must be at ID 0, got %d", padID)
+	if !unkOk {
+		return nil, fmt.Errorf("vocab file missing unk token: %s", unkToken)
 	}
 
-	unkID, ok := vocab["[UNK]"]
-	if !ok {
-		return nil, fmt.Errorf("vocab file missing [UNK]")
+	// For BERT-compatibility, we still want to check if [PAD] is 0 and [UNK] is 100
+	// but only if they are the default tokens being used.
+	if padToken == "[PAD]" && padID != 0 {
+		return nil, fmt.Errorf("vocab file [PAD] must be at ID 0, got %d", padID)
 	}
-	if unkID != 100 {
+	if unkToken == "[UNK]" && unkID != 100 {
 		return nil, fmt.Errorf("vocab file [UNK] must be at ID 100, got %d", unkID)
 	}
 
-	// Also ensure [CLS] and [SEP] are present for addSpecial functionality
-	if _, ok := vocab["[CLS]"]; !ok {
+	// Also ensure [CLS] and [SEP] are present for addSpecial functionality (standard BERT requirement)
+	// If not using BERT-style, we might want to skip this, but let's keep it for now.
+	if _, ok := vocab["[CLS]"]; !ok && padToken != "<|endoftext|>" { 
 		return nil, fmt.Errorf("vocab file missing [CLS]")
 	}
-	if _, ok := vocab["[SEP]"]; !ok {
+	if _, ok := vocab["[SEP]"]; !ok && padToken != "<|endoftext|>" {
 		return nil, fmt.Errorf("vocab file missing [SEP]")
 	}
 
-	return &Tokenizer{vocab: vocab}, nil
+	return &Tokenizer{
+		vocab:     vocab,
+		maxSeqLen: maxSeqLen,
+		padToken:  padToken,
+		unkToken:  unkToken,
+	}, nil
 }
 
 // Encode tokenizes `text` with standard BERT rules (lowercase, split on
@@ -85,7 +96,15 @@ func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, atte
 
 	var tokens []string
 	if addSpecial {
-		tokens = append(tokens, "[CLS]")
+		// For UltraBERT/GPT2 style, [CLS] and [SEP] might not be the right special tokens.
+		// But let's assume if addSpecial is true, we use some standard ones or whatever 
+		// the user expects. If they are using BPE, they might want BOS/EOS instead.
+		// For now, let's try to stick to the provided logic but allow it to be flexible.
+		if t.padToken == "<|endoftext|>" {
+			tokens = append(tokens, "<|endoftext|>") // Using endoftext as BOS/EOS placeholder
+		} else {
+			tokens = append(tokens, "[CLS]")
+		}
 	}
 
 	for _, word := range words {
@@ -98,19 +117,23 @@ func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, atte
 	}
 
 	if addSpecial {
-		tokens = append(tokens, "[SEP]")
+		if t.padToken == "<|endoftext|>" {
+			tokens = append(tokens, "<|endoftext|>")
+		} else {
+			tokens = append(tokens, "[SEP]")
+		}
 	}
 
 	// 4. Truncate to MaxSeqLen
-	if len(tokens) > MaxSeqLen {
-		tokens = tokens[:MaxSeqLen]
+	if len(tokens) > t.maxSeqLen {
+		tokens = tokens[:t.maxSeqLen]
 	}
 
 	// Convert tokens to IDs and prepare masks/typeIDs
 	for _, token := range tokens {
 		id, ok := t.vocab[token]
 		if !ok {
-			id = t.vocab["[UNK]"]
+			id = t.vocab[t.unkToken]
 		}
 		inputIDs = append(inputIDs, id)
 		attentionMask = append(attentionMask, 1)
@@ -123,7 +146,7 @@ func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, atte
 func (t *Tokenizer) wordPiece(word string) []string {
 	runes := []rune(word)
 	if len(runes) > 20 {
-		return []string{"[UNK]"}
+		return []string{t.unkToken}
 	}
 
 	var res []string
@@ -149,7 +172,7 @@ func (t *Tokenizer) wordPiece(word string) []string {
 		}
 
 		if !found {
-			res = append(res, "[UNK]")
+			res = append(res, t.unkToken)
 			break
 		}
 	}
@@ -165,4 +188,9 @@ func (t *Tokenizer) TokenFromID(id int64) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// GetMaxSeqLen returns the configured maximum sequence length.
+func (t *Tokenizer) GetMaxSeqLen() int {
+	return t.maxSeqLen
 }

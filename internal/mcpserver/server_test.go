@@ -40,7 +40,9 @@ func (m *MockEngine) Close() error { return nil }
 
 func TestHandleSearchKnowledge_LimitBounding(t *testing.T) {
 	ctx := context.Background()
-	cfg := &config.Config{}
+	cfg := &config.Config{
+		MaxSearchLimit: 20,
+	}
 	mockE := &MockEmbedder{
 		EmbedQueryFunc: func(ctx context.Context, query string) ([]float32, error) {
 			return []float32{0.1, 0.2}, nil

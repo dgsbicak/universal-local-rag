@@ -4,111 +4,171 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sync"
+	"os"
+	"path/filepath"
+	"strings"
 
-	ort "github.com/yalue/onnxruntime_go"
+	onnxruntime "github.com/yalue/onnxruntime_go"
+	"local-rag-mcp/internal/config"
 	"local-rag-mcp/internal/tokenizer"
 )
 
-var (
-	once           sync.Once
-	initErr        error
-)
-
-// QueryInstruction is prepended to search queries only — never to indexed
-// document chunks — per BGE s2p retrieval guidance.
-const QueryInstruction = "Represent this sentence for searching relevant passages: "
-
 // Embedder converts text to embeddings using an ONNX model.
 type Embedder interface {
-	// EmbedText embeds document chunks (no instruction prefix), batched internally.
 	EmbedText(ctx context.Context, texts []string) ([][]float32, error)
-	// EmbedQuery embeds one search query (instruction prepended internally).
 	EmbedQuery(ctx context.Context, query string) ([]float32, error)
-	// Close releases ONNX runtime resources.
 	Close() error
+}
+
+// PostProcessor defines how to convert raw tensor outputs into embeddings.
+type PostProcessor interface {
+	Process(data []float32, batchSize, seqLen, dim int, attentionMask []int64) [][]float32
+}
+
+// MeanPoolingPostProcessor implements mean pooling and L2 normalization.
+type MeanPoolingPostProcessor struct{}
+
+func (p *MeanPoolingPostProcessor) Process(data []float32, batchSize, seqLen, dim int, attentionMask []int64) [][]float32 {
+	embeddings := make([][]float32, batchSize)
+	for i := 0; i < batchSize; i++ {
+		embedding := make([]float32, dim)
+		sumVector := make([]float32, dim)
+		count := 0.0
+
+		for j := 0; j < seqLen; j++ {
+			if attentionMask[i*seqLen+j] == 1 {
+				count++
+				for k := 0; k < dim; k++ {
+					sumVector[k] += data[i*seqLen*dim+j*dim+k]
+				}
+			}
+		}
+
+		if count > 0 {
+			for k := 0; k < dim; k++ {
+				embedding[k] = sumVector[k] / float32(count)
+			}
+		}
+
+		var norm float64
+		for k := 0; k < dim; k++ {
+			norm += float64(embedding[k] * embedding[k])
+		}
+		norm = math.Sqrt(norm)
+
+		if norm > 0 {
+			for k := 0; k < dim; k++ {
+				embedding[k] = float32(float64(embedding[k]) / norm)
+			}
+		}
+		embeddings[i] = embedding
+	}
+	return embeddings
+}
+
+// ClsPoolingPostProcessor implements CLS token selection and L2 normalization.
+type ClsPoolingPostProcessor struct{}
+
+func (p *ClsPoolingPostProcessor) Process(data []float32, batchSize, seqLen, dim int, attentionMask []int64) [][]float32 {
+	embeddings := make([][]float32, batchSize)
+	for i := 0; i < batchSize; i++ {
+		embedding := make([]float32, dim)
+		copy(embedding, data[i*seqLen*dim : i*seqLen*dim+dim])
+
+		var norm float64
+		for k := 0; k < dim; k++ {
+			norm += float64(embedding[k] * embedding[k])
+		}
+		norm = math.Sqrt(norm)
+
+		if norm > 0 {
+			for k := 0; k < dim; k++ {
+				embedding[k] = float32(float64(embedding[k]) / norm)
+			}
+		}
+		embeddings[i] = embedding
+	}
+	return embeddings
 }
 
 // onnxEmbedder implements the Embedder interface.
 type onnxEmbedder struct {
-	session         *ort.DynamicAdvancedSession
-	tokenizer       *tokenizer.Tokenizer
-	batchSize       int
-	modelDir        string
-	modelDimensions int
+	session          *onnxruntime.DynamicAdvancedSession
+	tokenizer        *tokenizer.Tokenizer
+	postProcessor    PostProcessor
+	batchSize        int
+	maxSeqLen        int
+	modelDimensions  int
+	queryInstruction string
 }
 
-// New loads the ONNX model from `modelDir` (expects model.onnx + vocab.txt inside).
-func New(modelDir string, batchSize int, modelDimensions int) (Embedder, error) {
-	once.Do(func() {
-		initErr = ort.InitializeEnvironment()
-	})
+// New creates a new Embedder based on the provided configuration.
+func New(cfg *config.Config) (Embedder, error) {
+	return createOnnxEmbedder(cfg)
+}
 
-	if initErr != nil {
-		return nil, fmt.Errorf("failed to initialize ONNX runtime: %w", initErr)
-	}
-
-	// Load tokenizer
-	vocabPath := fmt.Sprintf("%s/vocab.txt", modelDir)
-	t, err := tokenizer.NewFromVocabFile(vocabPath)
+func createOnnxEmbedder(cfg *config.Config) (Embedder, error) {
+	lib, err := findOnnxLib()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load tokenizer: %w", err)
+		return nil, err
 	}
 
-	// Load ONNX model
-	modelPath := fmt.Sprintf("%s/model.onnx", modelDir)
+	onnxruntime.SetSharedLibraryPath(lib)
+	err = onnxruntime.InitializeEnvironment()
+	if err != nil {
+		// In some versions, InitializeEnvironment might return an error if already initialized.
+		if !strings.Contains(err.Error(), "already initialized") && !strings.Contains(err.Error(), "initialized") {
+			return nil, fmt.Errorf("failed to initialize ONNX runtime environment: %w", err)
+		}
+	}
 
-	// Using DynamicAdvancedSession to handle varying batch sizes and sequence lengths.
-	session, err := ort.NewDynamicAdvancedSession(modelPath,
-		[]string{"input_ids", "attention_mask", "token_type_ids"},
-		[]string{"last_hidden_state"},
-		nil)
+	modelPath := filepath.Join(cfg.ModelPath, "model.onnx")
+	vocabPath := filepath.Join(cfg.ModelPath, "vocab.txt")
+
+	tokenizer, err := tokenizer.NewFromVocabFile(vocabPath, cfg.MaxSeqLen, cfg.PadToken, cfg.UnkToken)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize tokenizer: %w", err)
+	}
+
+	var postProcessor PostProcessor
+	switch cfg.ModelType {
+	case "ultrabert":
+		postProcessor = &ClsPoolingPostProcessor{}
+	default:
+		postProcessor = &MeanPoolingPostProcessor{}
+	}
+
+	session, err := onnxruntime.NewDynamicAdvancedSession(modelPath, []string{"input_ids", "attention_mask", "token_type_ids"}, []string{"last_hidden_state"}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create ONNX session: %w", err)
 	}
 
 	return &onnxEmbedder{
-		session:         session,
-		tokenizer:       t,
-		batchSize:       batchSize,
-		modelDir:        modelDir,
-		modelDimensions: modelDimensions,
+		session:          session,
+		tokenizer:        tokenizer,
+		postProcessor:    postProcessor,
+		batchSize:        cfg.MaxBatchSize,
+		maxSeqLen:        cfg.MaxSeqLen,
+		modelDimensions:  cfg.ModelDimensions,
+		queryInstruction: cfg.QueryInstruction,
 	}, nil
 }
 
-// EmbedText embeds document chunks (no instruction prefix), batched internally.
 func (e *onnxEmbedder) EmbedText(ctx context.Context, texts []string) ([][]float32, error) {
-	return e.embedBatched(ctx, texts)
-}
-
-// EmbedQuery embeds one search query (instruction prepended internally).
-func (e *onnxEmbedder) EmbedQuery(ctx context.Context, query string) ([]float32, error) {
-	fullQuery := QueryInstruction + query
-	embeddings, err := e.embedBatched(ctx, []string{fullQuery})
-	if err != nil {
-		return nil, err
+	batchSize := len(texts)
+	if batchSize == 0 {
+		return [][]float32{}, nil
 	}
-	if len(embeddings) != 1 {
-		return nil, fmt.Errorf("expected 1 embedding, got %d", len(embeddings))
-	}
-	return embeddings[0], nil
-}
 
-// Close releases ONNX runtime resources.
-func (e *onnxEmbedder) Close() error {
-	if e.session != nil {
-		return e.session.Destroy()
-	}
-	return nil
-}
+	// If batch size is larger than configured max batch size, we might need to chunk.
+	// For simplicity, we'll assume texts length <= e.batchSize for this implementation
+	// or we handle it if needed. Let's implement simple chunking for robustness.
 
-func (e *onnxEmbedder) embedBatched(ctx context.Context, texts []string) ([][]float32, error) {
 	var allEmbeddings [][]float32
-
-	for i := 0; i < len(texts); i += e.batchSize {
+	for i := 0; i < batchSize; i += e.batchSize {
 		end := i + e.batchSize
-		if end > len(texts) {
-			end = len(texts)
+		if end > batchSize {
+			end = batchSize
 		}
 		batch := texts[i:end]
 
@@ -122,73 +182,48 @@ func (e *onnxEmbedder) embedBatched(ctx context.Context, texts []string) ([][]fl
 	return allEmbeddings, nil
 }
 
-func (e *onnxEmbedder) embedBatch(ctx context.Context, batch []string) ([][]float32, error) {
-	batchSize := len(batch)
-	maxSeqLen := 512
+func (e *onnxEmbedder) embedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	batchSize := len(texts)
+	inputIDsList := make([][]int64, batchSize)
+	attentionMaskList := make([][]int64, batchSize)
+	typeIDsList := make([][]int64, batchSize)
 
-	allInputIDs := make([][]int64, batchSize)
-	allAttentionMask := make([][]int64, batchSize)
-	allTypeIDs := make([][]int64, batchSize)
-
-	for i, text := range batch {
-		inputIDs, attentionMask, typeIDs := e.tokenizer.Encode(text, false)
-		// Ensure they are at maxSeqLen
-		for len(inputIDs) < maxSeqLen {
-			inputIDs = append(inputIDs, 0)
-			attentionMask = append(attentionMask, 0)
-			typeIDs = append(typeIDs, 0)
+	for i, text := range texts {
+		// For UltraBERT or similar models, we might want to prepend the query instruction.
+		if e.queryInstruction != "" {
+			text = e.queryInstruction + text
 		}
-		if len(inputIDs) > maxSeqLen {
-			inputIDs = inputIDs[:maxSeqLen]
-			attentionMask = attentionMask[:maxSeqLen]
-			typeIDs = typeIDs[:maxSeqLen]
-		}
-		allInputIDs[i] = inputIDs
-		allAttentionMask[i] = attentionMask
-		allTypeIDs[i] = typeIDs
+		inputIDs, attentionMask, typeIDs := e.tokenizer.Encode(text, true)
+		inputIDsList[i] = padSequence(inputIDs, e.maxSeqLen)
+		attentionMaskList[i] = padSequence(attentionMask, e.maxSeqLen)
+		typeIDsList[i] = padSequence(typeIDs, e.maxSeqLen)
 	}
 
-	inputIDFlat := make([]int64, batchSize*maxSeqLen)
-	attentionMaskFlat := make([]int64, batchSize*maxSeqLen)
-	typeIDFlat := make([]int64, batchSize*maxSeqLen)
-
-	for i := 0; i < batchSize; i++ {
-		for j := 0; j < maxSeqLen; j++ {
-			idx := i*maxSeqLen + j
-			inputIDFlat[idx] = allInputIDs[i][j]
-			attentionMaskFlat[idx] = allAttentionMask[i][j]
-			typeIDFlat[idx] = allTypeIDs[i][j]
-		}
-	}
-
-	// 3. Create ONNX tensors
-	inputIDTensor, err := ort.NewTensor[int64](ort.NewShape(int64(batchSize), int64(maxSeqLen)), inputIDFlat)
+	inputIDTensor, err := onnxruntime.NewTensor[int64](onnxruntime.NewShape(int64(batchSize), int64(e.maxSeqLen)), flattenInt64(inputIDsList, batchSize, e.maxSeqLen))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create input_ids tensor: %w", err)
 	}
 	defer inputIDTensor.Destroy()
 
-	attentionMaskTensor, err := ort.NewTensor[int64](ort.NewShape(int64(batchSize), int64(maxSeqLen)), attentionMaskFlat)
+	attentionMaskTensor, err := onnxruntime.NewTensor[int64](onnxruntime.NewShape(int64(batchSize), int64(e.maxSeqLen)), flattenInt64(attentionMaskList, batchSize, e.maxSeqLen))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attention_mask tensor: %w", err)
 	}
 	defer attentionMaskTensor.Destroy()
 
-	typeIDTensor, err := ort.NewTensor[int64](ort.NewShape(int64(batchSize), int64(maxSeqLen)), typeIDFlat)
+	typeIDTensor, err := onnxruntime.NewTensor[int64](onnxruntime.NewShape(int64(batchSize), int64(e.maxSeqLen)), flattenInt64(typeIDsList, batchSize, e.maxSeqLen))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token_type_ids tensor: %w", err)
 	}
 	defer typeIDTensor.Destroy()
 
-	// Create output tensor. Use e.modelDimensions instead of 384.
-	outputData := make([]float32, batchSize*maxSeqLen*e.modelDimensions)
-	outputTensor, err := ort.NewTensor[float32](ort.NewShape(int64(batchSize), int64(maxSeqLen), int64(e.modelDimensions)), outputData)
+	outputData := make([]float32, batchSize*e.maxSeqLen*e.modelDimensions)
+	outputTensor, err := onnxruntime.NewTensor[float32](onnxruntime.NewShape(int64(batchSize), int64(e.maxSeqLen), int64(e.modelDimensions)), outputData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create output tensor: %w", err)
 	}
 	defer outputTensor.Destroy()
 
-	// 4. Use IoBinding to run the session
 	ioBinding, err := e.session.CreateIoBinding()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create IoBinding: %w", err)
@@ -212,49 +247,99 @@ func (e *onnxEmbedder) embedBatch(ctx context.Context, batch []string) ([][]floa
 		return nil, fmt.Errorf("failed to run inference with IoBinding: %w", err)
 	}
 
-	// 5. Post-process: Mean pooling and L2 normalization
-	data := outputTensor.GetData()
-	s := maxSeqLen
-	h := e.modelDimensions
-	b := batchSize
+	attentionMaskFlat := flattenInt64(attentionMaskList, batchSize, e.maxSeqLen)
+	return e.postProcessor.Process(outputTensor.GetData(), batchSize, e.maxSeqLen, e.modelDimensions, attentionMaskFlat), nil
+}
 
-	embeddings := make([][]float32, b)
-	for i := 0; i < b; i++ {
-		embedding := make([]float32, h)
-		sumVector := make([]float32, h)
-		count := 0.0
+func (e *onnxEmbedder) EmbedQuery(ctx context.Context, query string) ([]float32, error) {
+	embeddings, err := e.EmbedText(ctx, []string{query})
+	if err != nil {
+		return nil, err
+	}
+	if len(embeddings) == 0 {
+		return nil, fmt.Errorf("no embeddings returned")
+	}
+	return embeddings[0], nil
+}
 
-		for j := 0; j < s; j++ {
-			// Check attention mask for this token
-			if attentionMaskFlat[i*maxSeqLen+j] == 1 {
-				count++
-				for k := 0; k < h; k++ {
-					sumVector[k] += data[i*s*h+j*h+k]
+func (e *onnxEmbedder) Close() error {
+	return e.session.Destroy()
+}
+
+func padSequence(seq []int64, max int) []int64 {
+	if len(seq) >= max {
+		return seq[:max]
+	}
+	padded := make([]int64, max)
+	copy(padded, seq)
+	return padded
+}
+
+func flattenInt64(sequences [][]int64, batchSize, seqLen int) []int64 {
+	flat := make([]int64, batchSize*seqLen)
+	for i := 0; i < batchSize; i++ {
+		copy(flat[i*seqLen:(i+1)*seqLen], sequences[i])
+	}
+	return flat
+}
+
+func findOnnxLib() (string, error) {
+	lib := os.Getenv("ORT_LIBRARY_PATH")
+	if lib == "" {
+		lib = os.Getenv("ONNXRUNTIME_LIB")
+	}
+	if lib != "" {
+		if _, err := os.Stat(lib); err == nil {
+			return lib, nil
+		}
+		return "", fmt.Errorf("ORT_LIBRARY_PATH set but file not found: %s", lib)
+	}
+
+	searchDirs := []string{"/usr/lib/x86_64-linux-gnu", "/usr/local/lib", "/usr/lib"}
+	ldPath := os.Getenv("LD_LIBRARY_PATH")
+	if ldPath != "" {
+		searchDirs = append(searchDirs, strings.Split(ldPath, ":")...)
+	}
+
+	var bestLib string
+	var maxVersion float64
+
+	for _, dir := range searchDirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, "libonnxruntime.so") {
+				fullPath := filepath.Join(dir, name)
+				info, err := os.Stat(fullPath)
+				if err != nil || info.IsDir() {
+					continue
+				}
+
+				versionStr := strings.TrimPrefix(name, "libonnxruntime.so")
+				if versionStr == "" {
+					if bestLib == "" {
+						bestLib = fullPath
+					}
+					continue
+				}
+
+				var v float64
+				_, err = fmt.Sscanf(versionStr, "%f", &v)
+				if err == nil && v > maxVersion {
+					maxVersion = v
+					bestLib = fullPath
+				} else if err != nil && bestLib == "" {
+					bestLib = fullPath
 				}
 			}
 		}
-
-		if count > 0 {
-			for k := 0; k < h; k++ {
-				embedding[k] = sumVector[k] / float32(count)
-			}
-		}
-
-		// L2 Normalization
-		var norm float64
-		for k := 0; k < h; k++ {
-			norm += float64(embedding[k] * embedding[k])
-		}
-		norm = math.Sqrt(norm)
-
-		if norm > 0 {
-			for k := 0; k < h; k++ {
-				embedding[k] = float32(float64(embedding[k]) / norm)
-			}
-		}
-
-		embeddings[i] = embedding
 	}
 
-	return embeddings, nil
+	if bestLib != "" {
+		return bestLib, nil
+	}
+	return "", fmt.Errorf("ONNX runtime shared library not found")
 }
