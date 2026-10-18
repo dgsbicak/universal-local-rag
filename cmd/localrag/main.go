@@ -11,6 +11,7 @@ import (
 	"local-rag-mcp/internal/config"
 	"local-rag-mcp/internal/embedder"
 	"local-rag-mcp/internal/indexer"
+	"local-rag-mcp/internal/memory"
 	"local-rag-mcp/internal/mcpserver"
 	"local-rag-mcp/internal/storage/qdrant"
 )
@@ -19,8 +20,8 @@ func main() {
 	if len(os.Args) < 2 {
 		fmt.Println("Usage: localrag <command> [args]")
 		fmt.Println("Commands:")
-		fmt.Println("  serve          Run the MCP server")
-		fmt.Println("  index <dir>    Index a directory")
+		fmt.Println("  serve [-t transport]   Run the MCP server (transport: stdio [default], sse, streamable-http)")
+		fmt.Println("  index <dir>            Index a directory")
 		os.Exit(1)
 	}
 
@@ -73,7 +74,10 @@ func runServe(cfg *config.Config, transport string) {
 		log.Fatalf("Failed to ensure collection: %v", err)
 	}
 
-	server := mcpserver.New(cfg, e, s)
+	// 3. Memorizer
+	m := memory.New(cfg, e, s)
+
+	server := mcpserver.New(cfg, e, s, m)
 	if err := server.Run(transport); err != nil {
 		log.Fatalf("Server error: %v", err)
 	}

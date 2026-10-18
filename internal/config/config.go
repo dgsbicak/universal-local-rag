@@ -34,6 +34,9 @@ type Config struct {
 	ServerPort     int
 	TimeoutSeconds int
 
+	// Memory settings
+	MaxStoreChars    int
+
 	// Search/Indexing settings
 	SupportedExtensions []string
 	MaxSearchLimit      int
@@ -64,6 +67,7 @@ func LoadFromEnv() (*Config, error) {
 
 		ServerPort:     getEnvInt("SERVER_PORT", 8080),
 		TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),
+		MaxStoreChars:    getEnvInt("MAX_STORE_CHARS", 100000),
 
 		SupportedExtensions: getEnvStringSlice("SUPPORTED_EXTENSIONS", []string{".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html"}),
 		MaxSearchLimit:      getEnvInt("MAX_SEARCH_LIMIT", 20),

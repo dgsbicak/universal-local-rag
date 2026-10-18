@@ -55,13 +55,26 @@ bin/local-rag-mcp index /path/to/your/content
 
 ### 2. Start the MCP server
 
-To use the server with an MCP client, run it in `serve` mode:
+Run it in `serve` mode. The transport is selected with `-t`:
 
 ```bash
-bin/local-rag-mcp serve
+bin/local-rag-mcp serve                   # stdio (default)
+bin/local-rag-mcp serve -t streamable-http   # HTTP, endpoint: http://127.0.0.1:<SERVER_PORT>/mcp
+bin/local-rag-mcp serve -t sse            # legacy SSE, endpoint: http://127.0.0.1:<SERVER_PORT>/sse
 ```
 
-The server will communicate via `stdio`, exposing the `search_knowledge` and `read_document_chunk` tools.
+The server exposes the `search_knowledge` and `read_document_chunk` tools.
+
+#### Cline configuration (`cline_mcp_settings.json`)
+
+```json
+"local-rag": {
+  "transport": {
+    "type": "streamableHttp",
+    "url": "http://127.0.0.1:22113/mcp"
+  }
+}
+```
 
 ## Development
 
