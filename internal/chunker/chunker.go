@@ -20,11 +20,11 @@ type Chunker struct {
 }
 
 // NewChunker creates a new chunker instance.
-func NewChunker(chunkSize, overlap int) *Chunker {
+func NewChunker(chunkSize, overlap, minTokens int) *Chunker {
 	return &Chunker{
 		chunkSize: chunkSize,
 		overlap:   overlap,
-		minTokens: 64,
+		minTokens: minTokens,
 	}
 }
 

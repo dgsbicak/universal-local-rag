@@ -49,14 +49,14 @@ func main() {
 func runServe(cfg *config.Config) {
 	// Setup dependencies for the server
 	// 1. Embedder
-	e, err := embedder.New(cfg.ModelPath, cfg.MaxBatchSize)
+	e, err := embedder.New(cfg.ModelPath, cfg.MaxBatchSize, cfg.ModelDimensions)
 	if err != nil {
 		log.Fatalf("Failed to create embedder: %v", err)
 	}
 	defer e.Close()
 
 	// 2. Storage
-	s, err := qdrant.NewQdrantEngine(cfg.QdrantHost, cfg.QdrantPort)
+	s, err := qdrant.NewQdrantEngine(cfg.QdrantHost, cfg.QdrantPort, cfg.DatabaseName, cfg.ModelDimensions)
 	if err != nil {
 		log.Fatalf("Failed to create storage engine: %v", err)
 	}
@@ -74,14 +74,14 @@ func runServe(cfg *config.Config) {
 func runIndex(cfg *config.Config, dir string) {
 	// Setup dependencies
 	// 1. Embedder
-	e, err := embedder.New(cfg.ModelPath, cfg.MaxBatchSize)
+	e, err := embedder.New(cfg.ModelPath, cfg.MaxBatchSize, cfg.ModelDimensions)
 	if err != nil {
 		log.Fatalf("Failed to create embedder: %v", err)
 	}
 	defer e.Close()
 
 	// 2. Storage
-	s, err := qdrant.NewQdrantEngine(cfg.QdrantHost, cfg.QdrantPort)
+	s, err := qdrant.NewQdrantEngine(cfg.QdrantHost, cfg.QdrantPort, cfg.DatabaseName, cfg.ModelDimensions)
 	if err != nil {
 		log.Fatalf("Failed to create storage engine: %v", err)
 	}
@@ -91,7 +91,7 @@ func runIndex(cfg *config.Config, dir string) {
 	}
 
 	// 3. Chunker
-	c := chunker.NewChunker(cfg.ChunkSize, cfg.ChunkOverlap)
+	c := chunker.NewChunker(cfg.ChunkSize, cfg.ChunkOverlap, cfg.MinTokensPerChunk)
 
 	// 4. Indexer
 	idx := indexer.New(e, s, c)

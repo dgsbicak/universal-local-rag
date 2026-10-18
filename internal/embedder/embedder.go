@@ -31,14 +31,15 @@ type Embedder interface {
 
 // onnxEmbedder implements the Embedder interface.
 type onnxEmbedder struct {
-	session    *ort.DynamicAdvancedSession
-	tokenizer  *tokenizer.Tokenizer
-	batchSize  int
-	modelDir   string
+	session         *ort.DynamicAdvancedSession
+	tokenizer       *tokenizer.Tokenizer
+	batchSize       int
+	modelDir        string
+	modelDimensions int
 }
 
 // New loads the ONNX model from `modelDir` (expects model.onnx + vocab.txt inside).
-func New(modelDir string, batchSize int) (Embedder, error) {
+func New(modelDir string, batchSize int, modelDimensions int) (Embedder, error) {
 	once.Do(func() {
 		initErr = ort.InitializeEnvironment()
 	})
@@ -67,10 +68,11 @@ func New(modelDir string, batchSize int) (Embedder, error) {
 	}
 
 	return &onnxEmbedder{
-		session:   session,
-		tokenizer: t,
-		batchSize: batchSize,
-		modelDir:  modelDir,
+		session:         session,
+		tokenizer:       t,
+		batchSize:       batchSize,
+		modelDir:        modelDir,
+		modelDimensions: modelDimensions,
 	}, nil
 }
 
@@ -122,27 +124,30 @@ func (e *onnxEmbedder) embedBatched(ctx context.Context, texts []string) ([][]fl
 
 func (e *onnxEmbedder) embedBatch(ctx context.Context, batch []string) ([][]float32, error) {
 	batchSize := len(batch)
-	if batchSize == 0 {
-		return nil, nil
-	}
+	maxSeqLen := 512
 
-	// 1. Tokenize all texts in the batch
 	allInputIDs := make([][]int64, batchSize)
 	allAttentionMask := make([][]int64, batchSize)
 	allTypeIDs := make([][]int64, batchSize)
 
-	maxSeqLen := 0
 	for i, text := range batch {
-		ids, mask, tids := e.tokenizer.Encode(text, true)
-		allInputIDs[i] = ids
-		allAttentionMask[i] = mask
-		allTypeIDs[i] = tids
-		if len(ids) > maxSeqLen {
-			maxSeqLen = len(ids)
+		inputIDs, attentionMask, typeIDs := e.tokenizer.Encode(text, false)
+		// Ensure they are at maxSeqLen
+		for len(inputIDs) < maxSeqLen {
+			inputIDs = append(inputIDs, 0)
+			attentionMask = append(attentionMask, 0)
+			typeIDs = append(typeIDs, 0)
 		}
+		if len(inputIDs) > maxSeqLen {
+			inputIDs = inputIDs[:maxSeqLen]
+			attentionMask = attentionMask[:maxSeqLen]
+			typeIDs = typeIDs[:maxSeqLen]
+		}
+		allInputIDs[i] = inputIDs
+		allAttentionMask[i] = attentionMask
+		allTypeIDs[i] = typeIDs
 	}
 
-	// 2. Pad sequences to maxSeqLen in the batch
 	inputIDFlat := make([]int64, batchSize*maxSeqLen)
 	attentionMaskFlat := make([]int64, batchSize*maxSeqLen)
 	typeIDFlat := make([]int64, batchSize*maxSeqLen)
@@ -150,15 +155,9 @@ func (e *onnxEmbedder) embedBatch(ctx context.Context, batch []string) ([][]floa
 	for i := 0; i < batchSize; i++ {
 		for j := 0; j < maxSeqLen; j++ {
 			idx := i*maxSeqLen + j
-			if j < len(allInputIDs[i]) {
-				inputIDFlat[idx] = allInputIDs[i][j]
-				attentionMaskFlat[idx] = allAttentionMask[i][j]
-				typeIDFlat[idx] = allTypeIDs[i][j]
-			} else {
-				inputIDFlat[idx] = 0 // [PAD]
-				attentionMaskFlat[idx] = 0
-				typeIDFlat[idx] = 0
-			}
+			inputIDFlat[idx] = allInputIDs[i][j]
+			attentionMaskFlat[idx] = allAttentionMask[i][j]
+			typeIDFlat[idx] = allTypeIDs[i][j]
 		}
 	}
 
@@ -181,9 +180,9 @@ func (e *onnxEmbedder) embedBatch(ctx context.Context, batch []string) ([][]floa
 	}
 	defer typeIDTensor.Destroy()
 
-	// Create output tensor. For BGE, hidden size is 384.
-	outputData := make([]float32, batchSize*maxSeqLen*384)
-	outputTensor, err := ort.NewTensor[float32](ort.NewShape(int64(batchSize), int64(maxSeqLen), 384), outputData)
+	// Create output tensor. Use e.modelDimensions instead of 384.
+	outputData := make([]float32, batchSize*maxSeqLen*e.modelDimensions)
+	outputTensor, err := ort.NewTensor[float32](ort.NewShape(int64(batchSize), int64(maxSeqLen), int64(e.modelDimensions)), outputData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create output tensor: %w", err)
 	}
@@ -216,7 +215,7 @@ func (e *onnxEmbedder) embedBatch(ctx context.Context, batch []string) ([][]floa
 	// 5. Post-process: Mean pooling and L2 normalization
 	data := outputTensor.GetData()
 	s := maxSeqLen
-	h := 384
+	h := e.modelDimensions
 	b := batchSize
 
 	embeddings := make([][]float32, b)
@@ -230,7 +229,7 @@ func (e *onnxEmbedder) embedBatch(ctx context.Context, batch []string) ([][]floa
 			if attentionMaskFlat[i*maxSeqLen+j] == 1 {
 				count++
 				for k := 0; k < h; k++ {
-					sumVector[k] += data[i*s*h + j*h + k]
+					sumVector[k] += data[i*s*h+j*h+k]
 				}
 			}
 		}

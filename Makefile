@@ -1,4 +1,4 @@
-.PHONY: deps model build test up down logs wait-qdrant test-integration
+.PHONY: deps model build test up down logs wait-qdrant test-integration serve
 
 deps:
 	go mod download
@@ -11,6 +11,9 @@ model:
 build:
 	go build -o bin/local-rag-mcp ./cmd/localrag/
 	@echo "Build complete: bin/local-rag-mcp"
+
+serve:
+	./bin/local-rag-mcp serve
 
 test:
 	go test ./...

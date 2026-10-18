@@ -60,6 +60,9 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, request mcp.CallTool
 	limit := 5
 	if l := request.GetFloat("limit", 5.0); l > 0 {
 		limit = int(l)
+		if limit > 20 {
+			limit = 20
+		}
 	}
 
 	embedding, err := s.embedder.EmbedQuery(ctx, query)

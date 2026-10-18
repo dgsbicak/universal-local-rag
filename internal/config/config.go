@@ -2,6 +2,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 )
@@ -9,16 +10,23 @@ import (
 // Config holds all application configuration options.
 type Config struct {
 	// Chunker settings
-	ChunkSize         int `env:"CHUNK_SIZE" envDefault:"1024"`   // Size of text chunks in bytes
-	ChunkOverlap      int `env:"CHUNK_OVERLAP" envDefault:"128"` // Overlap between consecutive chunks
+	ChunkSize         int
+	ChunkOverlap      int
+	MinTokensPerChunk int
 
 	// Embedder settings
-	ModelPath       string `env:"MODEL_PATH" envDefault:"./models/all-MiniLM-L6-v2.onnx"`
-	MaxBatchSize    int    `env:"MAX_BATCH_SIZE" envDefault:"10"`
+	ModelPath       string
+	MaxBatchSize    int
+	ModelDimensions int
 
 	// Storage settings
-	QdrantHost   string `env:"QDRANT_HOST" envDefault:"localhost"`
-	QdrantPort   int    `env:"QDRANT_PORT" envDefault:"6334"`
+	QdrantHost   string
+	QdrantPort   int
+	DatabaseName string
+
+	// Server settings
+	ServerPort     int
+	TimeoutSeconds int
 }
 
 // LoadFromEnv loads configuration from environment variables.
@@ -26,12 +34,18 @@ func LoadFromEnv() (*Config, error) {
 	return &Config{
 		ChunkSize:         getEnvInt("CHUNK_SIZE", 1024),
 		ChunkOverlap:      getEnvInt("CHUNK_OVERLAP", 128),
+		MinTokensPerChunk: getEnvInt("MIN_TOKENS_PER_CHUNK", 64),
 
-		ModelPath:       getEnvString("MODEL_PATH", "./models/all-MiniLM-L6-v2.onnx"),
+		ModelPath:       getEnvString("MODEL_PATH", fmt.Sprintf("%s/.cache/universal-local-rag/models/bge-small-en-v1.5", os.Getenv("HOME"))),
 		MaxBatchSize:    getEnvInt("MAX_BATCH_SIZE", 10),
+		ModelDimensions: getEnvInt("MODEL_DIMENSIONS", 384),
 
 		QdrantHost:   getEnvString("QDRANT_HOST", "localhost"),
 		QdrantPort:   getEnvInt("QDRANT_PORT", 6334),
+		DatabaseName: getEnvString("DATABASE_NAME", "embeddings"),
+
+		ServerPort:     getEnvInt("SERVER_PORT", 8080),
+		TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),
 	}, nil
 }
 

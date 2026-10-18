@@ -13,9 +13,11 @@ type QdrantEngine struct {
 	client *qdrant.Client
 	host   string
 	port   int
+	dbName string
+	dims   int
 }
 
-func NewQdrantEngine(host string, port int) (*QdrantEngine, error) {
+func NewQdrantEngine(host string, port int, dbName string, dims int) (*QdrantEngine, error) {
 	client, err := qdrant.NewClient(&qdrant.Config{
 		Host: host,
 		Port: port,
@@ -27,11 +29,13 @@ func NewQdrantEngine(host string, port int) (*QdrantEngine, error) {
 		client: client,
 		host:   host,
 		port:   port,
+		dbName: dbName,
+		dims:   dims,
 	}, nil
 }
 
 func (q *QdrantEngine) EnsureCollection(ctx context.Context) error {
-	exists, err := q.client.CollectionExists(ctx, "embeddings")
+	exists, err := q.client.CollectionExists(ctx, q.dbName)
 	if err != nil {
 		return err
 	}
@@ -40,9 +44,9 @@ func (q *QdrantEngine) EnsureCollection(ctx context.Context) error {
 	}
 
 	err = q.client.CreateCollection(ctx, &qdrant.CreateCollection{
-		CollectionName: "embeddings",
+		CollectionName: q.dbName,
 		VectorsConfig: qdrant.NewVectorsConfig(&qdrant.VectorParams{
-			Size:     384,
+			Size:     uint64(q.dims),
 			Distance: qdrant.Distance_Cosine,
 		}),
 	})
@@ -52,7 +56,7 @@ func (q *QdrantEngine) EnsureCollection(ctx context.Context) error {
 func (q *QdrantEngine) Search(ctx context.Context, vector []float32, limit int) ([]storage.SearchResult, error) {
 	limit64 := uint64(limit)
 	res, err := q.client.Query(ctx, &qdrant.QueryPoints{
-		CollectionName: "embeddings",
+		CollectionName: q.dbName,
 		Query:          qdrant.NewQuery(vector...),
 		Limit:          &limit64,
 		WithPayload:    qdrant.NewWithPayload(true),
@@ -92,7 +96,7 @@ func (q *QdrantEngine) Search(ctx context.Context, vector []float32, limit int) 
 func (q *QdrantEngine) GetChunk(ctx context.Context, filepath string, chunkID int) (string, error) {
 	id := generateID(filepath, chunkID)
 	res, err := q.client.Get(ctx, &qdrant.GetPoints{
-		CollectionName: "embeddings",
+		CollectionName: q.dbName,
 		Ids:            []*qdrant.PointId{qdrant.NewIDNum(id)},
 		WithPayload:    qdrant.NewWithPayload(true),
 	})
@@ -137,7 +141,7 @@ func (q *QdrantEngine) Insert(ctx context.Context, records []storage.ChunkRecord
 	}
 
 	_, err := q.client.Upsert(ctx, &qdrant.UpsertPoints{
-		CollectionName: "embeddings",
+		CollectionName: q.dbName,
 		Points:         points,
 	})
 	return err
@@ -146,11 +150,11 @@ func (q *QdrantEngine) Insert(ctx context.Context, records []storage.ChunkRecord
 func (q *QdrantEngine) DeleteFile(ctx context.Context, filepath string) error {
 	filter := &qdrant.Filter{
 		Must: []*qdrant.Condition{
-			qdrant.NewMatchKeyword("payload.filepath", filepath),
+			qdrant.NewMatchKeyword("filepath", filepath),
 		},
 	}
 	_, err := q.client.Delete(ctx, &qdrant.DeletePoints{
-		CollectionName: "embeddings",
+		CollectionName: q.dbName,
 		Points:         qdrant.NewPointsSelectorFilter(filter),
 	})
 	return err

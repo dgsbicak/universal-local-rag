@@ -6,6 +6,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const MaxSeqLen = 512
@@ -71,12 +73,14 @@ func NewFromVocabFile(path string) (*Tokenizer, error) {
 // addSpecial=true it wraps the result in [CLS] ... [SEP]. Output is truncated
 // to MaxSeqLen tokens (right-truncation), padded nowhere — callers pad.
 func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, attentionMask []int64, typeIDs []int64) {
-	// 1. Preprocess: lowercase.
-	// NFC normalization is omitted as per simplicity, assuming standard input.
+	// 1. Preprocess: NFC normalization and lowercase.
+	text = norm.NFC.String(text)
 	text = strings.ToLower(text)
 
-	// 2. Split on regex `[^a-z0-9_!?.]+` boundaries
-	re := regexp.MustCompile(`[^a-z0-9_!?.]+`)
+	// 2. Split on regex boundaries. We use a more inclusive regex to support Unicode.
+	// We split on characters that are not letters, numbers, or specific punctuation.
+	// This is a simplification of BERT's splitting logic.
+	re := regexp.MustCompile(`[^\p{L}\p{N}_!?.]+`)
 	words := re.Split(text, -1)
 
 	var tokens []string
@@ -117,19 +121,19 @@ func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, atte
 }
 
 func (t *Tokenizer) wordPiece(word string) []string {
-	if len(word) > 20 {
+	runes := []rune(word)
+	if len(runes) > 20 {
 		return []string{"[UNK]"}
 	}
 
 	var res []string
-	curr := word
 	isFirst := true
 
-	for len(curr) > 0 {
+	for len(runes) > 0 {
 		found := false
 		// Try longest prefix
-		for i := len(curr); i > 0; i-- {
-			prefix := curr[:i]
+		for i := len(runes); i > 0; i-- {
+			prefix := string(runes[:i])
 			lookup := prefix
 			if !isFirst {
 				lookup = "##" + prefix
@@ -137,7 +141,7 @@ func (t *Tokenizer) wordPiece(word string) []string {
 
 			if _, ok := t.vocab[lookup]; ok {
 				res = append(res, lookup)
-				curr = curr[i:]
+				runes = runes[i:]
 				isFirst = false
 				found = true
 				break
