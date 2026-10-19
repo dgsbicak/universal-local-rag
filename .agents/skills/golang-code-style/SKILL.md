@@ -80,7 +80,7 @@ Composite literals MUST use field names — positional fields break when the typ
 
 ```go
 srv := &http.Server{
-    Addr:         ":8080",
+    Addr:         ":22113",
     ReadTimeout:  5 * time.Second,
     WriteTimeout: 10 * time.Second,
 }

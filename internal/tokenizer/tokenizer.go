@@ -194,6 +194,13 @@ func (t *Tokenizer) TokenFromID(id int64) (string, bool) {
 }
 
 // GetMaxSeqLen returns the configured maximum sequence length.
+
+// unkTokenID returns the ID of the UNK token. This is used for testing purposes.
+func (t *Tokenizer) unkTokenID() int64 {
+	return t.vocab[t.unkToken]
+}
+
+
 func (t *Tokenizer) GetMaxSeqLen() int {
 	return t.maxSeqLen
 }

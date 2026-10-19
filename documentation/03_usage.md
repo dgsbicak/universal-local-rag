@@ -72,7 +72,7 @@ Cline manages its MCP servers through a configuration file.
       "command": "/absolute/path/to/your/localrag",
       "args": ["serve", "-t", "sse"],
       "transport": "sse",
-      "url": "http://localhost:8080/sse",
+      "url": "http://localhost:22113/sse",
       "env": {
         "MODEL_PATH": "/absolute/path/to/your/model.onnx",
         "QDRANT_HOST": "localhost",
@@ -183,7 +183,7 @@ You can check the status using:
 sudo systemctl status localrag
 ```
 
-The server will now be accessible at `http://localhost:8080/sse`. Update your Cline or Claude Desktop configurations accordingly.
+The server will now be accessible at `http://localhost:22113/sse`. Update your Cline or Claude Desktop configurations accordingly.
 
 
 Claude will automatically use the `search_knowledge_base` tool provided by the server to find the relevant information and answer your question.

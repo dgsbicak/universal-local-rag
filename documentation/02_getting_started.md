@@ -55,7 +55,7 @@ To start the MCP server so that an LLM client can use it:
 ./localrag serve
 ```
 
-By default, the server will listen on port `8080` (though MCP usually communicates via standard input/output or specific transport protocols depending on the implementation).
+By default, the server will listen on port `22113` (though MCP usually communicates via standard input/output or specific transport protocols depending on the implementation).
 
 ## Environment Variables
 
