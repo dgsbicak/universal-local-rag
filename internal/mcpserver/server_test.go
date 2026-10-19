@@ -56,10 +56,10 @@ func (m *MockStorageEngine) GetChunk(ctx context.Context, filepath string, chunk
 
 func (m *MockStorageEngine) Insert(ctx context.Context, records []storage.ChunkRecord) error { return nil }
 
+func (m *MockStorageEngine) DeleteCollection(ctx context.Context) error { return nil }
 func (m *MockStorageEngine) DeleteFile(ctx context.Context, filepath string) error { return nil }
 
 func (m *MockStorageEngine) Close() error { return nil }
-
 // freePort reserves an unused TCP port on localhost.
 func freePort(t *testing.T) int {
 t.Helper()
