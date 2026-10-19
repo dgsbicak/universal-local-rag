@@ -7,6 +7,8 @@ deps: ## Download and tidy go modules
 	go mod download
 	go mod tidy
 	@echo "Dependencies installed."
+onnxruntime: ## Download official ONNX runtime
+	./scripts/download_onnxruntime.sh
 
 model: ## Download the model
 	./scripts/download_model.sh

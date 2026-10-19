@@ -1,6 +1,6 @@
 services:
   qdrant:
-    image: qdrant/qdrant:v1.13.0
+    image: qdrant/qdrant:v1.19.2
     container_name: local-rag-qdrant
     restart: unless-stopped
     ports:
