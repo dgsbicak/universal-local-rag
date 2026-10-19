@@ -1,121 +1,130 @@
 package config
 
 import (
-	"os"
-	"strconv"
-	"strings"
+"os"
+"strconv"
+"strings"
 
-	"github.com/joho/godotenv"
+"github.com/joho/godotenv"
 )
 
 // Config holds all application configuration options.
 type Config struct {
-	// Chunker settings
-	ChunkSize         int
-	ChunkOverlap      int
-	MinTokensPerChunk int
+// Chunker settings
+ChunkSize         int
+ChunkOverlap      int
+MinTokensPerChunk int
 
-	// Embedder settings
-	ModelPath        string
-	ModelType        string // "bge", "ultrabert"
-	MaxBatchSize     int
-	ModelDimensions  int
-	MaxSeqLen        int
-	QueryInstruction string
-	PadToken         string
-	UnkToken         string
+// Embedder settings
+ModelPath           string
+ModelType           string // "bge", "ultrabert"
+MaxBatchSize        int
+ModelDimensions     int
+MaxSeqLen           int
+QueryInstruction    string
+PadToken            string
+UnkToken            string
+TokenizerVocabPath  string
+ModelInputNames     []string
+ModelOutputNames    []string
+PostProcessingType  string
 
-	// Storage settings
-	QdrantHost   string
-	QdrantPort   int
-	DatabaseName string
+// Storage settings
+QdrantHost   string
+QdrantPort   int
+DatabaseName string
 
-	// Server settings
-	ServerPort     int
-	TimeoutSeconds int
+// Server settings
+ServerPort     int
+TimeoutSeconds int
 
-	// Memory settings
-	MaxStoreChars int
+// Memory settings
+MaxStoreChars int
 
-	// Search/Indexing settings
-	SupportedExtensions []string
-	MaxSearchLimit      int
+// Search/Indexing settings
+SupportedExtensions []string
+MaxSearchLimit      int
 }
 
 // LoadFromEnv loads configuration from environment variables, optionally from a .env file.
 func LoadFromEnv() (*Config, error) {
-	// Attempt to load .env file; if it doesn't exist, we just proceed with existing env vars.
-	_ = godotenv.Load()
+// Attempt to load .env file; if it doesn't exist, we just proceed with existing env vars.
+_ = godotenv.Load()
 
-	return &Config{
-		ChunkSize:         getEnvInt("CHUNK_SIZE", 1024),
-		ChunkOverlap:      getEnvInt("CHUNK_OVERLAP", 128),
-		MinTokensPerChunk: getEnvInt("MIN_TOKENS_PER_CHUNK", 64),
+return &Config{
+ChunkSize:         getEnvInt("CHUNK_SIZE", 1024),
+ChunkOverlap:      getEnvInt("CHUNK_OVERLAP", 128),
+MinTokensPerChunk: getEnvInt("MIN_TOKENS_PER_CHUNK", 64),
 
-		ModelPath:        getEnvString("MODEL_PATH", ""),
-		ModelType:        getEnvString("MODEL_TYPE", "bge"),
-		MaxBatchSize:     getEnvInt("MAX_BATCH_SIZE", 10),
-		ModelDimensions:  getEnvInt("MODEL_DIMENSIONS", 384),
-		MaxSeqLen:        getEnvInt("MAX_SEQ_LEN", 512),
-		QueryInstruction: getEnvString("QUERY_INSTRUCTION", "Represent this sentence for searching relevant passages: "),
-		PadToken:         getEnvString("PAD_TOKEN", "[PAD]"),
-		UnkToken:         getEnvString("UNK_TOKEN", "[UNK]"),
+ModelPath:           getEnvString("MODEL_PATH", ""),
+ModelType:           getEnvString("MODEL_TYPE", "bge"),
+MaxBatchSize:        getEnvInt("MAX_BATCH_SIZE", 10),
+ModelDimensions:     getEnvInt("MODEL_DIMENSIONS", 384),
+MaxSeqLen:           getEnvInt("MAX_SEQ_LEN", 512),
+QueryInstruction:    getEnvString("QUERY_INSTRUCTION", "Represent this sentence for searching relevant passages: "),
+PadToken:            getEnvString("PAD_TOKEN", "[PAD]"),
+UnkToken:            getEnvString("UNK_TOKEN", "[UNK]"),
+TokenizerVocabPath:  getEnvString("TOKENIZER_VOCAB_PATH", ""),
+ModelInputNames:     getEnvStringSlice("MODEL_INPUT_NAMES", []string{"input_ids", "attention_mask"}),
+ModelOutputNames:    getEnvStringSlice("MODEL_OUTPUT_NAMES", []string{"last_hidden_state"}),
+PostProcessingType:  getEnvString("POST_PROCESSING_TYPE", "mean"),
 
-		QdrantHost:   getEnvString("QDRANT_HOST", "localhost"),
-		QdrantPort:   getEnvInt("QDRANT_PORT", 6334),
-		DatabaseName: getEnvString("DATABASE_NAME", "embeddings"),
+QdrantHost:   getEnvString("QDRANT_HOST", "localhost"),
+QdrantPort:   getEnvInt("QDRANT_PORT", 6334),
+DatabaseName: getEnvString("DATABASE_NAME", "embeddings"),
 
-		ServerPort:     getEnvInt("SERVER_PORT", 22113),
-		TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),
-		MaxStoreChars:  getEnvInt("MAX_STORE_CHARS", 100000),
+ServerPort:     getEnvInt("SERVER_PORT", 22113),
+TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),
 
-		SupportedExtensions: getEnvStringSlice("SUPPORTED_EXTENSIONS", []string{".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html"}),
-		MaxSearchLimit:      getEnvInt("MAX_SEARCH_LIMIT", 20),
-	}, nil
+MaxStoreChars: getEnvInt("MAX_STORE_CHARS", 100000),
+
+SupportedExtensions: getEnvStringSlice("SUPPORTED_EXTENSIONS", []string{".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html"}),
+MaxSearchLimit:      getEnvInt("MAX_SEARCH_LIMIT", 20),
+}, nil
 }
 
 // LoadFromFlags loads configuration from CLI flags and overrides env vars.
 func (c *Config) LoadFromFlags(flags ConfigFlags) (*Config, error) {
-	if flags.ChunkSize != 0 {
-		c.ChunkSize = flags.ChunkSize
-	}
-	if flags.ChunkOverlap != 0 {
-		c.ChunkOverlap = flags.ChunkOverlap
-	}
-	// Additional flag handling...
-	return c, nil
+if flags.ChunkSize != 0 {
+c.ChunkSize = flags.ChunkSize
+}
+if flags.ChunkOverlap != 0 {
+c.ChunkOverlap = flags.ChunkOverlap
+}
+// Additional flag handling...
+return c, nil
 }
 
 type ConfigFlags struct {
-	ChunkSize    int
-	ChunkOverlap int
-	ModelPath    string
+ChunkSize    int
+ChunkOverlap int
+ModelPath    string
 }
 
 func getEnvInt(key string, defaultValue int) int {
-	val := os.Getenv(key)
-	if val == "" {
-		return defaultValue
-	}
-	i, err := strconv.Atoi(val)
-	if err != nil {
-		return defaultValue
-	}
-	return i
+val := os.Getenv(key)
+if val == "" {
+return defaultValue
+}
+i, err := strconv.Atoi(val)
+if err != nil {
+return defaultValue
+}
+return i
 }
 
 func getEnvString(key string, defaultValue string) string {
-	val := os.Getenv(key)
-	if val == "" {
-		return defaultValue
-	}
-	return val
+val := os.Getenv(key)
+if val == "" {
+return defaultValue
+}
+return val
 }
 
 func getEnvStringSlice(key string, defaultVals []string) []string {
-	val := os.Getenv(key)
-	if val == "" {
-		return defaultVals
-	}
-	return strings.Split(val, ",")
+val := os.Getenv(key)
+if val == "" {
+return defaultVals
+}
+return strings.Split(val, ",")
 }
