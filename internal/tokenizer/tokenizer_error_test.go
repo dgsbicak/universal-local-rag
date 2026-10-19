@@ -8,9 +8,7 @@ import (
 
 func TestTokenizer_NewFromVocabFile_ErrorCases(t *testing.T) {
 t.Run("MissingPadToken", func(t *testing.T) {
-vocabContent := []byte(`word1 0
-word2 1
-[UNK] 100`)
+vocabContent := []byte("word1\nword2\n[UNK]\n")
 tempDir := t.TempDir()
 tempFile := tempDir + "/vocab_no_pad.txt"
 if err := os.WriteFile(tempFile, vocabContent, 0644); err != nil {
@@ -26,9 +24,7 @@ t.Errorf("Unexpected error message: %s", err.Error())
 })
 
 t.Run("MissingCLSAndSEP", func(t *testing.T) {
-vocabContent := []byte(`[PAD] 0
-word1 1
-[UNK] 2`)
+vocabContent := []byte("[PAD]\nword1\n[UNK]\n")
 tempDir := t.TempDir()
 tempFile := tempDir + "/vocab_no_special.txt"
 if err := os.WriteFile(tempFile, vocabContent, 0644); err != nil {
@@ -44,9 +40,7 @@ t.Errorf("Unexpected error message: %s", err.Error())
 })
 
 t.Run("InvalidPADTokenPosition", func(t *testing.T) {
-vocabContent := []byte(`[PAD] 5
-word1 0
-[UNK] 100`)
+vocabContent := []byte("word1\n[PAD]\n[UNK]\n")
 tempDir := t.TempDir()
 tempFile := tempDir + "/vocab_bad_pad.txt"
 if err := os.WriteFile(tempFile, vocabContent, 0644); err != nil {
