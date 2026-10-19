@@ -10,17 +10,105 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Tokenizer converts text into tokens using BERT WordPiece algorithm.
+// TokenizationStrategy defines the interface for different tokenization algorithms.
+type TokenizationStrategy interface {
+	TokenizeWord(vocab map[string]int64, unkToken string, word string) []string
+}
+
+// WordPieceStrategy implements traditional BERT-style WordPiece tokenization.
+type WordPieceStrategy struct{}
+
+func (s *WordPieceStrategy) TokenizeWord(vocab map[string]int64, unkToken string, word string) []string {
+	runes := []rune(word)
+	if len(runes) > 20 {
+		return []string{unkToken}
+	}
+
+	var res []string
+	isFirst := true
+
+	for len(runes) > 0 {
+		found := false
+		// Try longest prefix (greedy match)
+		for i := len(runes); i > 0; i-- {
+			prefix := string(runes[:i])
+
+			if isFirst {
+				// For the first subword, try the plain prefix
+				if _, ok := vocab[prefix]; ok {
+					res = append(res, prefix)
+					runes = runes[i:]
+					isFirst = false
+					found = true
+					break
+				}
+			} else {
+				// For subsequent subwords, MUST use '##' prefix
+				lookup := "##" + prefix
+				if _, ok := vocab[lookup]; ok {
+					res = append(res, lookup)
+					runes = runes[i:]
+					found = true
+					break
+				}
+			}
+		}
+
+		if !found {
+			res = append(res, unkToken)
+			break
+		}
+	}
+
+	return res
+}
+
+// BPEStrategy implements a BPE-style greedy matching without forced '##' prefixes.
+type BPEStrategy struct{}
+
+func (s *BPEStrategy) TokenizeWord(vocab map[string]int64, unkToken string, word string) []string {
+	runes := []rune(word)
+	if len(runes) > 20 {
+		return []string{unkToken}
+	}
+
+	var res []string
+
+	for len(runes) > 0 {
+		found := false
+		// Try longest prefix (greedy match)
+		for i := len(runes); i > 0; i-- {
+			prefix := string(runes[:i])
+
+			if _, ok := vocab[prefix]; ok {
+				res = append(res, prefix)
+				runes = runes[i:]
+				found = true
+				break
+			}
+		}
+
+		if !found {
+			res = append(res, unkToken)
+			break
+		}
+	}
+
+	return res
+}
+
+// Tokenizer converts text into tokens using a selected tokenization strategy.
 type Tokenizer struct {
-	vocab      map[string]int64
-	maxSeqLen  int
-	padToken   string
-	unkToken   string
+	vocab     map[string]int64
+	maxSeqLen int
+	padToken  string
+	unkToken  string
+	strategy  TokenizationStrategy
 }
 
 // NewFromVocabFile loads a BERT vocab.txt and builds the WordPiece table.
-func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken string) (*Tokenizer, error) {
-	fmt.Fprintf(os.Stderr, "DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s'\n", padToken, unkToken)
+func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken string, modelType string) (*Tokenizer, error) {
+	fmt.Fprintf(os.Stderr, "DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s', modelType='%s'\\n", padToken, unkToken, modelType)
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open vocab file: %w", err)
@@ -50,28 +138,32 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 		return nil, fmt.Errorf("vocab file missing pad token: %s", padToken)
 	}
 	if !unkOk {
-		fmt.Fprintf(os.Stderr, "DEBUG: unk token '%s' not found in vocab, defaulting to ID 0\n", unkToken)
+		fmt.Fprintf(os.Stderr, "DEBUG: unk token '%s' not found in vocab, defaulting to ID 0\\n", unkToken)
 		unkID = 0
 	}
 
 	// For BERT-compatibility, we still want to check if [PAD] is 0 and [UNK] is 100
-	// but only if they are the default tokens being used.
-	// We relax this for non-BERT models.
 	if padToken == "[PAD]" && padID != 0 {
 		return nil, fmt.Errorf("vocab file [PAD] must be at ID 0, got %d", padID)
 	}
 	if unkToken == "[UNK]" && unkID != 100 {
-		// We've relaxed this requirement for non-standard BERT models
-		fmt.Fprintf(os.Stderr, "DEBUG: [UNK] token found at ID %d (expected 100 for strict BERT)\n", unkID)
+		fmt.Fprintf(os.Stderr, "DEBUG: [UNK] token found at ID %d (expected 100 for strict BERT)\\n", unkID)
 	}
 
-	// Also ensure [CLS] and [SEP] are present for addSpecial functionality (standard BERT requirement)
-	// If not using BERT-style, we might want to skip this, but let's keep it for now.
-	if _, ok := vocab["[CLS]"]; !ok && padToken != "<|endoftext|>" { 
+	// Also ensure [CLS] and [SEP] are present for addSpecial functionality
+	if _, ok := vocab["[CLS]"]; !ok && padToken != "<|endoftext|>" {
 		return nil, fmt.Errorf("vocab file missing [CLS]")
 	}
 	if _, ok := vocab["[SEP]"]; !ok && padToken != "<|endoftext|>" {
 		return nil, fmt.Errorf("vocab file missing [SEP]")
+	}
+
+	var strategy TokenizationStrategy
+	switch strings.ToLower(modelType) {
+	case "ultrabert", "bpe":
+		strategy = &BPEStrategy{}
+	default:
+		strategy = &WordPieceStrategy{}
 	}
 
 	return &Tokenizer{
@@ -79,32 +171,24 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 		maxSeqLen: maxSeqLen,
 		padToken:  padToken,
 		unkToken:  unkToken,
+		strategy:  strategy,
 	}, nil
 }
 
-// Encode tokenizes `text` with standard BERT rules (lowercase, split on
-// non-word chars, WordPiece greedy matching, max word length 20). With
-// addSpecial=true it wraps the result in [CLS] ... [SEP]. Output is truncated
-// to MaxSeqLen tokens (right-truncation), padded nowhere — callers pad.
+// Encode tokenizes `text` with the selected strategy.
 func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, attentionMask []int64, typeIDs []int64) {
 	// 1. Preprocess: NFC normalization and lowercase.
 	text = norm.NFC.String(text)
 	text = strings.ToLower(text)
 
-	// 2. Split on regex boundaries. We use a more inclusive regex to support Unicode.
-	// We split on characters that are not letters, numbers, or specific punctuation.
-	// This is a simplification of BERT's splitting logic.
+	// 2. Split on regex boundaries.
 	re := regexp.MustCompile(`[^\p{L}\p{N}_!?.]+`)
 	words := re.Split(text, -1)
 
 	var tokens []string
 	if addSpecial {
-		// For UltraBERT/GPT2 style, [CLS] and [SEP] might not be the right special tokens.
-		// But let's assume if addSpecial is true, we use some standard ones or whatever 
-		// the user expects. If they are using BPE, they might want BOS/EOS instead.
-		// For now, let's try to stick to the provided logic but allow it to be flexible.
 		if t.padToken == "<|endoftext|>" {
-			tokens = append(tokens, "<|endoftext|>") // Using endoftext as BOS/EOS placeholder
+			tokens = append(tokens, "<|endoftext|>")
 		} else {
 			tokens = append(tokens, "[CLS]")
 		}
@@ -114,8 +198,8 @@ func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, atte
 		if word == "" {
 			continue
 		}
-		// 3. WordPiece greedy match per word chunk
-		wordTokens := t.wordPiece(word)
+		// 3. Use the strategy for greedy matching per word chunk
+		wordTokens := t.strategy.TokenizeWord(t.vocab, t.unkToken, word)
 		tokens = append(tokens, wordTokens...)
 	}
 
@@ -146,43 +230,6 @@ func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, atte
 	return inputIDs, attentionMask, typeIDs
 }
 
-func (t *Tokenizer) wordPiece(word string) []string {
-	runes := []rune(word)
-	if len(runes) > 20 {
-		return []string{t.unkToken}
-	}
-
-	var res []string
-	isFirst := true
-
-	for len(runes) > 0 {
-		found := false
-		// Try longest prefix
-		for i := len(runes); i > 0; i-- {
-			prefix := string(runes[:i])
-			lookup := prefix
-			if !isFirst {
-				lookup = "##" + prefix
-			}
-
-			if _, ok := t.vocab[lookup]; ok {
-				res = append(res, lookup)
-				runes = runes[i:]
-				isFirst = false
-				found = true
-				break
-			}
-		}
-
-		if !found {
-			res = append(res, t.unkToken)
-			break
-		}
-	}
-
-	return res
-}
-
 // TokenFromID returns the token string for a given ID.
 func (t *Tokenizer) TokenFromID(id int64) (string, bool) {
 	for tok, tokID := range t.vocab {
@@ -194,13 +241,22 @@ func (t *Tokenizer) TokenFromID(id int64) (string, bool) {
 }
 
 // GetMaxSeqLen returns the configured maximum sequence length.
+func (t *Tokenizer) GetMaxSeqLen() int {
+	return t.maxSeqLen
+}
+
+// wordPiece is a helper for testing purposes that uses WordPieceStrategy if available.
+func (t *Tokenizer) wordPiece(word string) []string {
+	if wp, ok := t.strategy.(*WordPieceStrategy); ok {
+		return wp.TokenizeWord(t.vocab, t.unkToken, word)
+	}
+	// If it's not WordPiece, we can't really do wordpiece tokenization.
+	// For the sake of tests, we might want to return [UNK] or something.
+	return []string{t.unkToken}
+}
 
 // unkTokenID returns the ID of the UNK token. This is used for testing purposes.
 func (t *Tokenizer) unkTokenID() int64 {
 	return t.vocab[t.unkToken]
 }
 
-
-func (t *Tokenizer) GetMaxSeqLen() int {
-	return t.maxSeqLen
-}

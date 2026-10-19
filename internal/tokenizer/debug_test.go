@@ -14,12 +14,18 @@ func TestDebug(t *testing.T) {
 		"hello": 20,
 		"world": 21,
 	}
-	tokenizer := &Tokenizer{vocab: vocab, unkToken: "[UNK]", padToken: "[PAD]", maxSeqLen: 512}
+	tokenizer := &Tokenizer{
+		vocab:     vocab,
+		unkToken:  "[UNK]",
+		padToken:  "[PAD]",
+		maxSeqLen: 512,
+		strategy:  &WordPieceStrategy{},
+	}
 
 	text := "Hello world"
 	inputIDs, attentionMask, typeIDs := tokenizer.Encode(text, true)
 	fmt.Printf("Tokens count: %d\n", len(inputIDs))
 	fmt.Printf("InputIDs: %v\n", inputIDs)
-    _ = attentionMask
-    _ = typeIDs
+	_ = attentionMask
+	_ = typeIDs
 }
