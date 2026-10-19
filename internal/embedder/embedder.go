@@ -190,21 +190,21 @@ func (e *onnxEmbedder) EmbedText(ctx context.Context, texts []string) ([][]float
 	}
 
 	numTexts := len(texts)
-	inputIDTensor, err := onnxruntime.NewTensor([]int64{int64(numTexts), int64(e.maxSeqLen), 1}, flattenInt64(inputIDsList, numTexts, e.maxSeqLen))
+	inputIDTensor, err := onnxruntime.NewTensor([]int64{int64(numTexts), int64(e.maxSeqLen)}, flattenInt64(inputIDsList, numTexts, e.maxSeqLen))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create input_ids tensor: %w", err)
 	}
 	defer inputIDTensor.Destroy()
 
-	attentionMaskTensor, err := onnxruntime.NewTensor([]int64{int64(numTexts), int64(e.maxSeqLen), 1}, flattenInt64(attentionMaskList, numTexts, e.maxSeqLen))
+	attentionMaskTensor, err := onnxruntime.NewTensor([]int64{int64(numTexts), int64(e.maxSeqLen)}, flattenInt64(attentionMaskList, numTexts, e.maxSeqLen))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attention_mask tensor: %w", err)
 	}
 	defer attentionMaskTensor.Destroy()
 
 	var typeIDTensor *onnxruntime.Tensor[int64]
-	if e.modelType != "ultrabert" {
-		typeIDTensor, err = onnxruntime.NewTensor([]int64{int64(numTexts), int64(e.maxSeqLen), 1}, flattenInt64(tokenTypeIDsList, numTexts, e.maxSeqLen))
+if e.modelType != "ultrabert" && e.modelType != "bge" {
+		typeIDTensor, err = onnxruntime.NewTensor([]int64{int64(numTexts), int64(e.maxSeqLen)}, flattenInt64(tokenTypeIDsList, numTexts, e.maxSeqLen))
 		if err != nil {
 			return nil, fmt.Errorf("failed to create token_type_ids tensor: %w", err)
 		}
@@ -231,7 +231,7 @@ func (e *onnxEmbedder) EmbedText(ctx context.Context, texts []string) ([][]float
 	if err := ioBinding.BindInput("attention_mask", attentionMaskTensor); err != nil {
 		return nil, fmt.Errorf("failed to bind attention_mask: %w", err)
 	}
-	if e.modelType != "ultrabert" {
+if e.modelType != "ultrabert" && e.modelType != "bge" {
 		if err := ioBinding.BindInput("token_type_ids", typeIDTensor); err != nil {
 			return nil, fmt.Errorf("failed to bind token_type_ids: %w", err)
 		}
@@ -251,7 +251,11 @@ func (e *onnxEmbedder) EmbedText(ctx context.Context, texts []string) ([][]float
 
 
 func (e *onnxEmbedder) EmbedQuery(ctx context.Context, query string) ([]float32, error) {
-	embeddings, err := e.EmbedText(ctx, []string{query})
+	q := query
+	if strings.ToLower(e.modelType) == "bge" && e.queryInstruction != "" {
+		q = e.queryInstruction + query
+	}
+	embeddings, err := e.EmbedText(ctx, []string{q})
 	if err != nil {
 		return nil, err
 	}

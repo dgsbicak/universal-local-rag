@@ -2,6 +2,7 @@ package fake
 
 import (
 "context"
+"math"
 "sync"
 "testing"
 
@@ -135,11 +136,6 @@ t.Fatalf("Search failed: %v", err)
 if len(results) != tt.expected {
 t.Errorf("Expected %d results with limit=%d, got %d", tt.expected, tt.limit, len(results))
 }
-for _, res := range results {
-if res.Score != 1.0 {
-t.Errorf("Expected score=1.0 for fake search, got %.4f", res.Score)
-}
-}
 })
 }
 }
@@ -153,6 +149,56 @@ t.Fatalf("Search on empty engine failed: %v", err)
 }
 if len(results) != 0 {
 t.Errorf("Expected 0 results for empty engine, got %d", len(results))
+}
+}
+
+func TestFakeEngine_Search_RanksBySimilarity(t *testing.T) {
+engine := NewFakeEngine()
+ctx := context.Background()
+filepath := "/test/similarity.txt"
+
+// Chunk 1: vector [1, 0, 0]
+// Chunk 2: vector [0, 1, 0]
+// Chunk 3: vector [0.7, 0.7, 0] (closer to chunk 1)
+
+chunks := []storage.ChunkRecord{
+{Filepath: filepath, ChunkID: 1, Vector: []float32{1, 0, 0}, Content: "one"},
+{Filepath: filepath, ChunkID: 2, Vector: []float32{0, 1, 0}, Content: "two"},
+{Filepath: filepath, ChunkID: 3, Vector: []float32{0.707, 0.707, 0}, Content: "three"},
+}
+
+err := engine.Insert(ctx, chunks)
+if err != nil {
+t.Fatalf("Insert failed: %v", err)
+}
+
+// Query with [1, 0, 0] -> should find Chunk 1 first (score ~1.0), then Chunk 3 (score ~0.707)
+query := []float32{1, 0, 0}
+results, err := engine.Search(ctx, query, 3)
+if err != nil {
+t.Fatalf("Search failed: %v", err)
+}
+
+if len(results) != 3 {
+t.Fatalf("Expected 3 results, got %d", len(results))
+}
+
+// Check rank 1
+if results[0].ChunkID != 1 {
+t.Errorf("Expected first result to be Chunk 1, got %d", results[0].ChunkID)
+}
+if math.Abs(float64(results[0].Score-1.0)) > 1e-5 {
+t.Errorf("Expected score ~1.0 for chunk 1, got %.4f", results[0].Score)
+}
+
+// Check rank 2 (Chunk 3 is closer than Chunk 2 to [1, 0, 0])
+if results[1].ChunkID != 3 {
+t.Errorf("Expected second result to be Chunk 3, got %d", results[1].ChunkID)
+}
+
+// Check rank 3
+if results[2].ChunkID != 2 {
+t.Errorf("Expected third result to be Chunk 2, got %d", results[2].ChunkID)
 }
 }
 

@@ -19,11 +19,11 @@ type Server struct {
 	config    *config.Config
 	embedder  embedder.Embedder
 	storage   storage.Engine
-	memorizer *memory.Memorizer
+	memorizer memory.Memorizer
 	mcpServer *server.MCPServer
 }
 
-func New(cfg *config.Config, e embedder.Embedder, s storage.Engine, m *memory.Memorizer) *Server {
+func New(cfg *config.Config, e embedder.Embedder, s storage.Engine, m memory.Memorizer) *Server {
 	// Create MCP server
 	srv := server.NewMCPServer("local-rag-mcp", "1.0.0")
 
@@ -83,12 +83,7 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, request mcp.CallTool
 		limit = s.config.MaxSearchLimit
 	}
 
-	embedding, err := s.embedder.EmbedQuery(ctx, query)
-	if err != nil {
-		return mcp.NewToolResultError(fmt.Sprintf("embedding failed: %v", err)), nil
-	}
-
-	results, err := s.storage.Search(ctx, embedding, limit)
+	results, err := s.memorizer.Search(ctx, query, limit)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("search failed: %v", err)), nil
 	}

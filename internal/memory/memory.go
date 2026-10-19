@@ -14,8 +14,15 @@ import (
 	"local-rag-mcp/internal/storage"
 )
 
-// Memorizer manages the lifecycle of stored knowledge in a virtual namespace.
-type Memorizer struct {
+// Memorizer defines the high-level API for managing knowledge.
+type Memorizer interface {
+	Store(ctx context.Context, text string, key string) (string, error)
+	Forget(ctx context.Context, key string) error
+	Search(ctx context.Context, query string, limit int) ([]storage.SearchResult, error)
+}
+
+// memorizer implements the Memorizer interface.
+type memorizer struct {
 	cfg      *config.Config
 	embedder embedder.Embedder
 	storage  storage.Engine
@@ -23,8 +30,8 @@ type Memorizer struct {
 }
 
 // New creates a new Memorizer instance.
-func New(cfg *config.Config, e embedder.Embedder, s storage.Engine) *Memorizer {
-	return &Memorizer{
+func New(cfg *config.Config, e embedder.Embedder, s storage.Engine) Memorizer {
+	return &memorizer{
 		cfg:      cfg,
 		embedder: e,
 		storage:  s,
@@ -33,7 +40,7 @@ func New(cfg *config.Config, e embedder.Embedder, s storage.Engine) *Memorizer {
 }
 
 // Store adds text to the knowledge base under a specified key or an auto-generated one.
-func (m *Memorizer) Store(ctx context.Context, text string, key string) (string, error) {
+func (m *memorizer) Store(ctx context.Context, text string, key string) (string, error) {
 	if utf8.RuneCountInString(text) > m.cfg.MaxStoreChars {
 		return "", fmt.Errorf("text exceeds maximum allowed characters (%d runes)", m.cfg.MaxStoreChars)
 	}
@@ -93,7 +100,7 @@ func (m *Memorizer) Store(ctx context.Context, text string, key string) (string,
 }
 
 // Forget removes all knowledge associated with the given key.
-func (m *Memorizer) Forget(ctx context.Context, key string) error {
+func (m *memorizer) Forget(ctx context.Context, key string) error {
 	sanitized := m.sanitizeKey(key)
 	if sanitized == "" {
 		return fmt.Errorf("invalid or empty key for forgetting")
@@ -107,7 +114,23 @@ func (m *Memorizer) Forget(ctx context.Context, key string) error {
 	return nil
 }
 
-func (m *Memorizer) sanitizeKey(key string) string {
+// Search performs a semantic search over the indexed knowledge.
+func (m *memorizer) Search(ctx context.Context, query string, limit int) ([]storage.SearchResult, error) {
+	embedding, err := m.embedder.EmbedQuery(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to embed query: %w", err)
+	}
+
+	results, err := m.storage.Search(ctx, embedding, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search storage: %w", err)
+	}
+
+	return results, nil
+}
+
+
+func (m *memorizer) sanitizeKey(key string) string {
 	// lowercase
 	k := strings.ToLower(key)
 
@@ -138,7 +161,7 @@ func (m *Memorizer) sanitizeKey(key string) string {
 	return res
 }
 
-func (m *Memorizer) generateAutoKey() string {
+func (m *memorizer) generateAutoKey() string {
 	b := make([]byte, 4) // 8 hex chars
 	_, err := rand.Read(b)
 	if err != nil {

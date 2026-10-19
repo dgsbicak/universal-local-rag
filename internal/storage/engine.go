@@ -39,5 +39,8 @@ type Engine interface {
 	Insert(ctx context.Context, records []ChunkRecord) error
 	// DeleteFile removes every chunk stored under `filepath` (no-op if none).
 	DeleteFile(ctx context.Context, filepath string) error
+	// DeleteCollection wipes the entire collection and its index.
+	DeleteCollection(ctx context.Context) error
+	// Close closes the storage engine connection.
 	Close() error
 }

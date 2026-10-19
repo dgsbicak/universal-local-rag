@@ -33,6 +33,7 @@ PostProcessingType  string
 QdrantHost   string
 QdrantPort   int
 DatabaseName string
+StorageType  string // "qdrant", "fake"
 
 // Server settings
 ServerPort     int
@@ -72,6 +73,7 @@ PostProcessingType:  getEnvString("POST_PROCESSING_TYPE", "mean"),
 QdrantHost:   getEnvString("QDRANT_HOST", "localhost"),
 QdrantPort:   getEnvInt("QDRANT_PORT", 6334),
 DatabaseName: getEnvString("DATABASE_NAME", "embeddings"),
+StorageType:  getEnvString("STORAGE_TYPE", "fake"),
 
 ServerPort:     getEnvInt("SERVER_PORT", 22113),
 TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),

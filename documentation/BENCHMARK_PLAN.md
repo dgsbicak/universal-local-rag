@@ -3,82 +3,104 @@
 This document outlines the detailed technical design and implementation plan for the Local RAG Performance & Efficiency Benchmark Suite.
 
 ## 1. Overview
-The goal is to measure how efficiently the local RAG engine processes information, scales with data volume, and maintains accuracy across different embedding models. To ensure accuracy, the benchmark will interface directly with internal Go packages rather than the MCP network layer.
+The goal is to measure how efficiently the local RAG engine processes information, scales with data volume, and maintains accuracy across different embedding models. To ensure high fidelity to production, the benchmark will interface via the `Memorizer` API and utilize real system components (ONNX Runtime, Qdrant).
 
 ---
 
-## 2. Component Architecture
+## 2. Benchmark Tiers
+
+### Tier 1: Microbenchmarks (`go test -bench`)
+*Focus: Low-latency, zero-dependency component testing.*
+- **Tokenizer**: Throughput/Latency for encoding/decoding.
+- **Chunker**: Speed of splitting text into chunks.
+- **Embedder (Mock/CPU)**: Latency per batch size.
+- **FakeEngine**: Storage overhead and retrieval speed in memory.
+
+### Tier 2: Integration Suite (`cmd/benchmark`)
+*Focus: High-fidelity, end-to-end system performance.*
+- Requires: Qdrant (Docker) and ONNX Models.
+- Includes: Warmup phases, Qdrant index settling, and real resource telemetry.
+
+---
+
+## 3. Component Architecture
 
 ### A. Data Factory (Synthetic Generator)
-Generates controlled datasets to remove human bias and allow for perfect reproducibility.
+Generates controlled datasets to remove human bias and allow for perfect reproducibility via a **Seedable PRNG**.
 - **Semantic Mode**: Creates documents with verifiable "facts" to test retrieval accuracy.
 - **Volume Mode**: Generates massive text blocks to test chunking and storage scaling.
 - **Noise Mode**: Generates random data to test embedding engine stability under stress.
 
 ### B. Metric Collector (Telemetry)
-Captures high-precision timing for every operation:
-- `duration`: Time elapsed per call (`time.Since(start)`).
-- `throughput`: Calculated as `data_size / duration`.
-- `accuracy`: Boolean match between query and ground truth fact.
+Captures high-precision timing for every operation, broken down by **Stage** (Chunking $\to$ Embedding $\to$ Storage):
+- `duration`: Time elapsed per stage/call (`time.Since(start)`).
+- `throughput`: Calculated as `data_size / duration` (Tokens/sec, MB/s, Ops/sec).
+- `accuracy`: 
+    - **Hit Rate @ K**: Boolean match between query and ground truth fact.
+    - **Advanced Metrics**: Recall@K, MRR (Mean Reciprocal Rank), nDCG.
+    - **Negative Control**: False positive rate on non-matching queries.
+- `resources`: Peak RSS (Memory) and CPU utilization.
 
 ### C. Aggregator (Statistical Engine)
 Computes meaningful distributions rather than simple averages:
 - **Latencies**: Mean, Median, P50, P95, P99.
 - **Throughput**: Tokens/sec, Bytes/sec, Ops/sec.
-- **Accuracy**: Hit Rate @ K.
+- **Accuracy**: Hit Rate @ K, MRR, nDCG.
 
 ---
 
-## 3. Implementation Roadmap & Checklists
+## 4. Implementation Roadmap & Checklists
 
-### Phase 1: Data Generation Module 🛠️
-*Focus: Building a predictable and scalable way to create test environments.*
+### Phase 1: Infrastructure & Interface Alignment 🛠️
+*Focus: Fixing architectural gaps and preparing the foundation.*
 
-- [ ] Create `internal/benchmark/generator` package.
-- [ ] Implement `GenerateSemanticFacts(count int, complexity int)` $\rightarrow$ Returns slice of documents with verifiable facts.
-- [ ] Implement `GenerateBulkNoise(totalBytes int64)` $\rightarrow$ Returns large buffer of random text.
-- [ ] Implement CLI flags: `--doc-count`, `--avg-size`, `--mode`.
-- [ ] **Verification**: Ensure generated files are saved to a temporary `/tmp/rag_bench_data` directory.
+- [ ] **Fix Broken Tests**: Resolve compilation errors in `internal/storage/fake` and `internal/tokenizer`.
+- [ ] **Expand Interfaces**: Add `DeleteCollection(ctx)` to `storage.Engine` (to support clean starts).
+- [ ] **Lifting Logic**: Implement `Memorizer.Search(ctx, query, limit)` to match production MCP path.
+- [ ] **Data Generator**: Create `internal/benchmark/generator` package with seedable PRNG and Semantic/Volume/Noise modes.
 
-### Phase 2: Core Benchmarking Engine ⚙️
-*Focus: High-precision timing and internal integration.*
+### Phase 2: Core Engine & Lifecycle ⚙️
+*Focus: High-precision timing, warmup, and integration.*
 
-- [ ] Create `cmd/benchmark/main.go`.
-- [ ] Implement a `Timer` wrapper that records `time.Duration` and `error`.
-- [ ] Integrate with `internal/memory.New(...)` to use real system components.
-- [ ] Implement **Metric Aggregator**: A struct to collect results and calculate P95/P99 latencies.
-- [ ] Support "Clean Start": Automatically wipe the Qdrant collection before each run.
+- [ ] **Create `cmd/benchmark/main.go`**.
+- [ ] **Timer & Stage Wrapper**: Records `time.Duration` per lifecycle stage (Chunking $\to$ Embedding $\to$ Storage).
+- [ ] **Warmup & Settle Logic**: 
+    - Discard initial ONNX/Qdrant calls to prevent outlier skew.
+    - Poll Qdrant until collection optimization settles before measuring search performance.
+- [ ] **Metric Aggregator**: Struct for collecting results and calculating percentiles + memory stats.
+- [ ] **Support "Clean Start"**: Automatically wipe the Qdrant collection via `DeleteCollection`.
 
 ### Phase 3: Test Scenario Suites 🧪
-*Focus: Implementing the actual logic for our four key scenarios.*
+*Focus: Implementing actual logic for key performance scenarios.*
 
 - [ ] **Suite: Ingestion Speed**
-    - [ ] Loop `Store` calls with increasing document sizes.
-    - [ ] Log "Tokens per second" and "MB/s".
+    - Loop `Store` calls with increasing document sizes.
+    - Log "Tokens per second" and "MB/s".
 - [ ] **Suite: Search Performance (Scaling)**
-    - [ ] Populate DB with 10, 100, 1000, 5000 chunks.
-    - [ ] Measure `Search` latency at each scale.
+    - Populate DB with 10, 100, 1000, 5000 chunks.
+    - Measure `Search` latency at each scale.
 - [ ] **Suite: Retrieval Accuracy (The "Fact" Test)**
-    - [ ] Store $N$ facts.
-    - [ ] Query for each fact.
-    - [ ] Calculate % of hits in Top-5 results.
+    - Store $N$ facts + $M$ noise documents.
+    - Query for each fact and calculate Recall@K/MRR/HitRate.
 - [ ] **Suite: Lifecycle Efficiency**
-    - [ ] Measure time to `Forget` a key vs the size of the deleted data.
+    - Measure time to `Forget` a key vs the size of the deleted data.
+- [ ] **Suite: Concurrency**
+    - Run parallel `Store` and `Search` operations to test throughput/thread-safety.
 
 ### Phase 4: Reporting & Comparison 📈
-*Focus: Making the data useful for decision making.*
+*Focus: Making data useful for decision making.*
 
-- [ ] Implement **CSV Exporter**: Saves all raw telemetry for later analysis in Excel/Python.
-- [ ] Implement **Console Summary Table**: A pretty-printed ASCII table showing results of the current run.
-- [ ] Implement **Model Comparison Mode**: Allow running the entire suite twice, once with `MODEL_TYPE=bge` and once with `MODEL_TYPE=ultrabert`, then printing a comparison report.
+- [ ] **Multi-Format Export**: Save raw telemetry as JSON (for automation) and CSV (for analysis).
+- [ ] **Console Summary Table**: A pretty-printed ASCII table showing results of the current run.
+- [ ] **Model Comparison Mode**: Allow running the entire suite twice, once with `MODEL_TYPE=bge` and once with `MODEL_TYPE=ultrabert`, then printing a comparison report.
 
 ---
 
-## 4. Test Variables Matrix
+## 5. Test Variables Matrix
 
 | Variable | Parameter | Impacted Component |
 | :--- | :--- | :--- |
 | **Data Volume** | Total Chunks / Total Bytes | Storage (Qdrant) & Indexing |
 | **Model Type** | `bge` vs `ultrabert` | Embedder (ONNX Runtime) |
-| **Chunk Size** | 256, 512, 1024 tokens | Chunker & Embedding Latency |
+| **Chunk Size** | 256, 512, 1024 **bytes** | Chunker & Embedding Latency |
 | **Search Limit** | Top-K (1, 5, 10, 20) | Search Retrieval Speed |
