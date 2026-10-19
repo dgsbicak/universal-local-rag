@@ -28,6 +28,9 @@ count := flag.Int("count", 10, "Number of documents to ingest")
 mockEmbedder := flag.Bool("mock-embedder", false, "Use a mock embedder instead of ONNX")
 clean := flag.Bool("clean", false, "Wipe the collection before starting")
 verbose := flag.Bool("verbose", false, "Print detailed accuracy results")
+accuracyCount := flag.Int("accuracy-count", 20, "Number of accuracy testing facts")
+accuracyDistractors := flag.Int("accuracy-distractors", 50, "Number of distractors for accuracy test")
+accuracyTopK := flag.Int("accuracy-topk", 3, "Top K for accuracy testing")
 flag.Parse()
 
 // 2. Load Config from Env first
@@ -44,7 +47,17 @@ if *modelType != "" {
 cfg.ModelType = *modelType
 }
 
-fmt.Printf("🚀 Starting Benchmark (Seed: %d, Storage: %s, Model: %s, Count: %d, MockEmbedder: %v, Clean: %v, Verbose: %v)\n", *seed, cfg.StorageType, cfg.ModelType, *count, *mockEmbedder, *clean, *verbose)
+fmt.Println("🚀 Starting Benchmark Session")
+fmt.Printf("   Seed:          %d\n", *seed)
+fmt.Printf("   Storage:       %s\n", cfg.StorageType)
+fmt.Printf("   Model Type:    %s\n", cfg.ModelType)
+fmt.Printf("   Dimensions:    %d\n", cfg.ModelDimensions)
+fmt.Printf("   Count:         %d\n", *count)
+fmt.Printf("   Mock Embedder: %v\n", *mockEmbedder)
+fmt.Printf("   Clean:         %v\n", *clean)
+fmt.Printf("   Verbose:       %v\n", *verbose)
+fmt.Printf("   Accuracy:      Facts=%d, Distractors=%d, TopK=%d\n", *accuracyCount, *accuracyDistractors, *accuracyTopK)
+fmt.Println()
 
 // 4. Initialize Components
 ctx := context.Background()
@@ -174,26 +187,31 @@ elapsed := time.Since(searchStart)
 fmt.Printf("   ✅ Scale %d: %d searches in %v (Avg %.2fms)\n", step, numSearches, elapsed, float64(elapsed.Milliseconds())/float64(numSearches))
 }
 
-// --- SUITE 3: Accuracy (Semantic Facts) ---
+// --- SUITE 3: Accuracy (Semantic Paraphrasing & Hard Negatives) ---
 fmt.Println("\n🧪 Running Suite: Retrieval Accuracy...")
-const factCount = 20
-const topK = 3
-semanticDocs := gen.GenerateSemanticFacts(factCount, 5) // low complexity for faster test
 
-// Ingest semantic docs
-for _, sd := range semanticDocs {
-_, err := m.Store(ctx, sd.Content, "")
+if *mockEmbedder {
+fmt.Println("⚠️ Skipping Accuracy Suite (Mock Embedder provides no semantic value)")
+} else {
+// Generate accuracy corpus
+accuracyCases, allDocs := gen.GenerateAccuracyCorpus(*accuracyCount, *accuracyDistractors)
+
+// Ingest documents (including hard negatives and distractors)
+for _, doc := range allDocs {
+_, err := m.Store(ctx, doc.Content, "")
 if err != nil {
-log.Fatalf("Semantic ingestion failed: %v", err)
+log.Fatalf("Accuracy ingestion failed: %v", err)
 }
 }
 
-hitsAtK := 0
+hitsAt1 := 0
+hitsAt3 := 0
+hitsAt5 := 0
 sumMRR := 0.0
 
-for _, sd := range semanticDocs {
-// Query with the fact itself (or a part of it)
-results, err := m.Search(ctx, sd.Fact, topK)
+for _, ac := range accuracyCases {
+// Query using the paraphrased query from the case
+results, err := m.Search(ctx, ac.Query, *accuracyTopK)
 if err != nil {
 log.Fatalf("Accuracy search failed: %v", err)
 }
@@ -203,34 +221,40 @@ for rank, res := range results {
 // Fetch full content to verify match
 fullContent, err := s.GetChunk(ctx, res.Filepath, res.ChunkID)
 if err != nil {
-continue // might not be the right chunk if it's a partial hit
+continue 
 }
 
-if strings.Contains(fullContent, sd.Fact) {
+// Check if the ground truth fact is in the chunk
+if strings.Contains(fullContent, ac.Fact) {
 foundAtRank = rank + 1
 break
 } else if *verbose {
-fmt.Printf("      [Miss] Rank %d: Score %.4f, File %s (Expected fact: %q)\n", rank+1, res.Score, res.Filepath, sd.Fact)
+fmt.Printf("      [Miss] Rank %d: Score %.4f, File %s (Expected fact: %q)\n", rank+1, res.Score, res.Filepath, ac.Fact)
 }
 }
 
 if foundAtRank != -1 {
-hitsAtK++
+if foundAtRank <= 1 { hitsAt1++ }
+if foundAtRank <= 3 { hitsAt3++ }
+if foundAtRank <= 5 { hitsAt5++ }
 sumMRR += 1.0 / float64(foundAtRank)
 } else if *verbose {
-fmt.Printf("      [Miss] Fact not in top %d results\n", topK)
+fmt.Printf("      [Miss] Fact not in top %d results\n", *accuracyTopK)
 }
 }
 
-hitRate := float64(hitsAtK) / float64(factCount)
-mrr := 0.0
-if factCount > 0 {
-mrr = sumMRR / float64(factCount)
-}
+count := float64(*accuracyCount)
+hitRate1 := float64(hitsAt1) / count
+hitRate3 := float64(hitsAt3) / count
+hitRate5 := float64(hitsAt5) / count
+mrr := sumMRR / count
 
-fmt.Printf("✅ Accuracy: Hit Rate @ %d: %.2f, MRR: %.2f\n", topK, hitRate, mrr)
+fmt.Printf("✅ Accuracy: Hit Rate @1: %.2f, @3: %.2f, @5: %.2f, MRR: %.2f\n", hitRate1, hitRate3, hitRate5, mrr)
 if *verbose {
-fmt.Printf("   Details: Hits=%d/%d, sumMRR=%.4f\n", hitsAtK, factCount, sumMRR)
+fmt.Printf("   Details: Hits@1=%d/%d, @3=%d, @5=%d, sumMRR=%.4f\n", hitsAt1, *accuracyCount, hitsAt3, hitsAt5, sumMRR)
+}
+}
+
 }
 
 // --- SUITE 4: Resource Telemetry ---
@@ -244,4 +268,12 @@ fmt.Printf("📊 Peak Memory (System): %d MB\n", peakRSS)
 // Print Summary
 fmt.Println("\n--------------------------------------------------")
 report.Summary()
+
+fmt.Println("\n📋 Benchmark Metadata")
+fmt.Printf("   Model:         %s (%d dims)\n", cfg.ModelType, cfg.ModelDimensions)
+fmt.Printf("   Storage:       %s\n", cfg.StorageType)
+fmt.Printf("   Chunk Size:    %d\n", cfg.ChunkSize)
+fmt.Printf("   Chunk Overlap: %d\n", cfg.ChunkOverlap)
+fmt.Printf("   Seed:          %d\n", *seed)
+fmt.Println("--------------------------------------------------")
 }

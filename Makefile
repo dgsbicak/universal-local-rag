@@ -13,15 +13,32 @@ onnxruntime: ## Download official ONNX runtime
 model: ## Download the model
 	./scripts/download_model.sh
 
-build: ## Build the project
-	go build -o bin/local-rag-mcp ./cmd/localrag/
-	@echo "Build complete: bin/local-rag-mcp"
+build-benchmark: ## Build the benchmark tool
+	go build -o bin/benchmark ./cmd/benchmark/
 
-serve: ## Start the server
-	./bin/local-rag-mcp serve
+benchmark: build-benchmark ## Run full benchmark (default settings)
+	./bin/benchmark
+
+benchmark-fast: build-benchmark ## Quick benchmark with fewer documents
+	./bin/benchmark -count 5 -mock-embedder
+
+benchmark-qdrant: build-benchmark ## Run benchmark using Qdrant
+	./bin/benchmark -storage qdrant -clean
+
+benchmark-mock: build-benchmark ## Run benchmark using a mock embedder
+	./bin/benchmark -mock-embedder -count 5
+
+benchmark-verbose: build-benchmark ## Run benchmark with verbose accuracy output
+	./bin/benchmark -verbose -clean
 
 test: ## Run all tests
 	go test ./...
+
+test-v: ## Run all tests with verbose output
+	go test -v ./...
+
+test-cov: ## Run all tests and show coverage
+	go test -cover ./...
 
 up: ## Start Qdrant container
 	docker compose up -d qdrant

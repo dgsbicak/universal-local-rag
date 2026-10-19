@@ -15,6 +15,13 @@ ModeVolume
 ModeNoise
 )
 
+// AccuracyCase represents a single testing instance for retrieval accuracy.
+type AccuracyCase struct {
+Doc       GeneratedDocument // The document containing the fact.
+Query     string            // The natural language query to test against the doc.
+Fact      string            // The ground truth fact used for verification.
+}
+
 // GeneratedDocument represents a document produced by the generator.
 type GeneratedDocument struct {
 Content string
@@ -33,8 +40,54 @@ rng: rand.New(rand.NewSource(seed)),
 }
 }
 
+// GenerateAccuracyCorpus produces a structured set of documents and queries for evaluation.
+// It returns the accuracy cases (fact + query pairs) and all documents to be ingested into the vector DB.
+func (g *Generator) GenerateAccuracyCorpus(factCount int, distractorCount int) ([]AccuracyCase, []GeneratedDocument) {
+cases := make([]AccuracyCase, factCount)
+allDocs := make([]GeneratedDocument, 0, factCount+distractorCount)
+
+// 1. Generate Facts and Accuracy Cases
+for i := 0; i < factCount; i++ {
+fact := g.generateFact(i, 2) // moderate complexity
+content := g.generateContentWithFact(fact, 2)
+doc := GeneratedDocument{
+Content: content,
+Fact:    fact,
+}
+cases[i] = AccuracyCase{
+Doc:   doc,
+Query: g.generateParaphrasedQuery(fact),
+Fact:  fact,
+}
+allDocs = append(allDocs, doc)
+}
+
+// 2. Generate Hard Negatives (same subject/action, different object/index)
+for i := 0; i < factCount; i++ {
+// For every fact, generate a 'near miss' - same subject and action, but a random object
+subject, action, _ := g.parseFact(cases[i].Fact)
+negObj := g.getRandomObject()
+negFact := fmt.Sprintf("%s %s %s (ID: %d)", subject, action, negObj, i+1000) // different ID
+content := g.generateContentWithFact(negFact, 2)
+allDocs = append(allDocs, GeneratedDocument{
+Content: content,
+Fact:    negFact,
+})
+}
+
+// 3. Generate Distractors (pure noise docs to fill volume)
+for i := 0; i < distractorCount; i++ {
+doc := GeneratedDocument{
+Content: g.generateRandomText(200 + g.rng.Intn(300)),
+}
+allDocs = append(allDocs, doc)
+}
+
+return cases, allDocs
+}
+
 // GenerateSemanticFacts generates documents that contain specific, verifiable facts.
-// This is used to test retrieval accuracy (Hit Rate, MRR, etc.).
+// [DEPRECATED: Use GenerateAccuracyCorpus for modern benchmarks]
 func (g *Generator) GenerateSemanticFacts(count int, complexity int) []GeneratedDocument {
 docs := make([]GeneratedDocument, count)
 for i := 0; i < count; i++ {
@@ -81,6 +134,62 @@ object := objects[g.rng.Intn(len(objects))]
 return fmt.Sprintf("%s %s %s (ID: %d)", subject, action, object, index)
 }
 
+func (g *Generator) generateParaphrasedQuery(fact string) string {
+subject, action, _ := g.parseFact(fact)
+
+templates := []string{
+"Tell me about %s.",
+"Information regarding %s.",
+"Can you find details on %s?",
+}
+
+template := templates[g.rng.Intn(len(templates))]
+
+if strings.Contains(action, "located") {
+template = "Where is %s?"
+} else if strings.Contains(action, "communicates") {
+template = "How does %s communicate?"
+}
+
+cleanSubj := strings.TrimPrefix(subject, "The ")
+return fmt.Sprintf(template, cleanSubj)
+}
+
+func (g *Generator) parseFact(fact string) (string, string, string) {
+parts := strings.Split(fact, " (ID:")
+if len(parts) == 0 {
+return "", "", ""
+}
+
+content := parts[0]
+subjects := []string{"The planet", "A mysterious entity", "The ancient artifact", "The lost civilization", "A digital consciousness"}
+actions := []string{"is located in", "communicates through", "originated from", "protects", "controls"}
+
+for _, s := range subjects {
+if strings.HasPrefix(content, s) {
+remaining := strings.TrimPrefix(content, s)
+for _, a := range actions {
+if strings.HasPrefix(strings.TrimSpace(remaining), a) {
+obj := strings.TrimSpace(strings.TrimPrefix(remaining, a))
+return s, a, obj
+}
+}
+}
+}
+
+words := strings.Fields(content)
+if len(words) >= 5 {
+return words[0] + " " + words[1], words[2] + " " + words[3], words[4]
+}
+
+return content, "", ""
+}
+
+func (g *Generator) getRandomObject() string {
+objects := []string{"the Andromeda galaxy", "a quantum processor", "the deep sea trenches", "a forgotten dimension", "the center of the sun"}
+return objects[g.rng.Intn(len(objects))]
+}
+
 func (g *Generator) generateContentWithFact(fact string, complexity int) string {
 filler := g.generateRandomText(100 + g.rng.Intn(complexity*50))
 return fmt.Sprintf("%s %s %s", filler, fact, filler)
@@ -102,7 +211,7 @@ sentences := []string{
 "Ancient ruins tell stories of civilizations long past.",
 "Quantum computing promises to revolutionize computational speed.",
 "A gentle breeze rustled the leaves of the old oak tree.",
-"Exploring the unknown is a fundamental human instinct.",
+"Ocean currents influence global climate patterns significantly.",
 }
 
 if size <= 0 {
