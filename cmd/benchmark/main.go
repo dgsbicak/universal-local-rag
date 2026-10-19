@@ -255,8 +255,6 @@ fmt.Printf("   Details: Hits@1=%d/%d, @3=%d, @5=%d, sumMRR=%.4f\n", hitsAt1, *ac
 }
 }
 
-}
-
 // --- SUITE 4: Resource Telemetry ---
 fmt.Println("\n🧪 Running Suite: Resource Telemetry...")
 var mStats runtime.MemStats
