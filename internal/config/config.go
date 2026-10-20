@@ -50,7 +50,8 @@ MaxSearchLimit      int
 // LoadFromEnv loads configuration from environment variables, optionally from a .env file.
 func LoadFromEnv() (*Config, error) {
 // Attempt to load .env file; if it doesn't exist, we just proceed with existing env vars.
-_ = godotenv.Load()
+// We use Overload instead of Load so that .env values take precedence over existing shell env vars.
+_ = godotenv.Overload()
 
 return &Config{
 ChunkSize:         getEnvInt("CHUNK_SIZE", 1024),
