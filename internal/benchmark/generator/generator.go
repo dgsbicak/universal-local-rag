@@ -17,9 +17,11 @@ const (
 
 // AccuracyCase represents a single testing instance for retrieval accuracy.
 type AccuracyCase struct {
-	Doc   GeneratedDocument // The document containing the fact.
-	Query string            // The natural language query to test against the doc.
-	Fact  string            // The ground truth fact used for verification.
+	Doc          GeneratedDocument // The document containing the fact.
+	Query        string            // The natural language query to test against the doc.
+	Fact         string            // The ground truth fact used for verification.
+	NegativeFact string            // A same-subject fact with a different relation.
+	QueryType    string            // "easy" or "paraphrase".
 }
 
 // GeneratedDocument represents a document produced by the generator.
@@ -43,8 +45,9 @@ func New(seed int64) *Generator {
 // GenerateAccuracyCorpus produces a structured set of documents and queries for evaluation.
 // It returns the accuracy cases (fact + query pairs) and all documents to be ingested into the vector DB.
 func (g *Generator) GenerateAccuracyCorpus(factCount int, distractorCount int) ([]AccuracyCase, []GeneratedDocument) {
-	cases := make([]AccuracyCase, factCount)
-	allDocs := make([]GeneratedDocument, 0, factCount+distractorCount)
+	cases := make([]AccuracyCase, 0, factCount*2)
+	allDocs := make([]GeneratedDocument, 0, factCount*2+distractorCount)
+	negativeFacts := make([]string, factCount)
 
 	// 1. Generate Facts and Accuracy Cases
 	for i := 0; i < factCount; i++ {
@@ -54,37 +57,60 @@ func (g *Generator) GenerateAccuracyCorpus(factCount int, distractorCount int) (
 			Content: content,
 			Fact:    fact,
 		}
-		cases[i] = AccuracyCase{
-			Doc:   doc,
-			Query: g.generateParaphrasedQuery(fact),
-			Fact:  fact,
-		}
+		cases = append(cases,
+			AccuracyCase{Doc: doc, Query: g.generateEasyQuery(fact), Fact: fact, QueryType: "easy"},
+			AccuracyCase{Doc: doc, Query: g.generateParaphrasedQuery(fact), Fact: fact, QueryType: "paraphrase"},
+		)
 		allDocs = append(allDocs, doc)
 	}
 
-	// 2. Generate Hard Negatives (same subject/action, different object/index)
+	// 2. Generate hard negatives with the same subject and a different relation.
 	for i := 0; i < factCount; i++ {
-		// Keep the relation and document shape similar while using a distinct
-		// entity; otherwise the answer-free query would be ambiguous.
-		_, action, _ := g.parseFact(cases[i].Fact)
-		negObj := g.getRandomObject()
-		negFact := fmt.Sprintf("Related entity %04d %s %s (ID: %d)", i, action, negObj, i+1000)
+		subject, action, object := g.parseFact(cases[i*2].Fact)
+		negativeAction := g.getDifferentAction(action)
+		negativeObject := g.getDifferentObject(object)
+		negFact := fmt.Sprintf("%s %s %s (ID: %d)", subject, negativeAction, negativeObject, i+1000)
+		negativeFacts[i] = negFact
 		content := g.generateContentWithFact(negFact, 2)
 		allDocs = append(allDocs, GeneratedDocument{
 			Content: content,
 			Fact:    negFact,
 		})
 	}
+	for i := range cases {
+		cases[i].NegativeFact = negativeFacts[i/2]
+	}
 
 	// 3. Generate Distractors (pure noise docs to fill volume)
 	for i := 0; i < distractorCount; i++ {
-		doc := GeneratedDocument{
-			Content: g.generateRandomText(200 + g.rng.Intn(300)),
+		content := g.generateRandomText(200 + g.rng.Intn(300))
+		if i%2 == 0 && factCount > 0 {
+			_, action, object := g.parseFact(cases[(i%factCount)*2].Fact)
+			content = fmt.Sprintf("Archive note: records about the relation %q and %s appear in this section. %s", action, object, content)
 		}
+		doc := GeneratedDocument{Content: content}
 		allDocs = append(allDocs, doc)
 	}
 
 	return cases, allDocs
+}
+
+func (g *Generator) generateEasyQuery(fact string) string {
+	subject, action, _ := g.parseFact(fact)
+	switch action {
+	case "is located in":
+		return fmt.Sprintf("Where is %s located?", subject)
+	case "communicates through":
+		return fmt.Sprintf("How does %s communicate?", subject)
+	case "originated from":
+		return fmt.Sprintf("What is the origin of %s?", subject)
+	case "protects":
+		return fmt.Sprintf("What does %s protect?", subject)
+	case "controls":
+		return fmt.Sprintf("What does %s control?", subject)
+	default:
+		return fmt.Sprintf("What is known about %s?", subject)
+	}
 }
 
 // GenerateSemanticFacts generates documents that contain specific, verifiable facts.
@@ -139,17 +165,37 @@ func (g *Generator) generateParaphrasedQuery(fact string) string {
 	subject, action, _ := g.parseFact(fact)
 	switch action {
 	case "is located in":
-		return fmt.Sprintf("Where is %s located?", subject)
+		return fmt.Sprintf("In what region can %s be found?", subject)
 	case "communicates through":
-		return fmt.Sprintf("How does %s communicate?", subject)
+		return fmt.Sprintf("What channel does %s use to communicate?", subject)
 	case "originated from":
-		return fmt.Sprintf("What is the origin of %s?", subject)
+		return fmt.Sprintf("What is the point of origin for %s?", subject)
 	case "protects":
-		return fmt.Sprintf("What does %s protect?", subject)
+		return fmt.Sprintf("Which thing is under %s's protection?", subject)
 	case "controls":
-		return fmt.Sprintf("What does %s control?", subject)
+		return fmt.Sprintf("Which thing is governed by %s?", subject)
 	default:
 		return fmt.Sprintf("What is known about %s?", subject)
+	}
+}
+
+func (g *Generator) getDifferentAction(action string) string {
+	actions := []string{"is located in", "communicates through", "originated from", "protects", "controls"}
+	choices := make([]string, 0, len(actions)-1)
+	for _, candidate := range actions {
+		if candidate != action {
+			choices = append(choices, candidate)
+		}
+	}
+	return choices[g.rng.Intn(len(choices))]
+}
+
+func (g *Generator) getDifferentObject(object string) string {
+	for {
+		candidate := g.getRandomObject()
+		if candidate != object {
+			return candidate
+		}
 	}
 }
 

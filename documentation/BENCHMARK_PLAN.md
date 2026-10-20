@@ -27,9 +27,15 @@ The goal is to measure how efficiently the local RAG engine processes informatio
 - Accuracy runs reset that collection before each corpus, use answer-free
   questions and unique entity labels, and report the mean and standard
   deviation across independently seeded corpora (`-accuracy-runs`, default 3).
-- The default accuracy corpus has 100 target facts, 100 hard negatives, and
-  250 distractors per run. Search scaling samples text from documents present
-  at each measured corpus size.
+- Each target has an easy query and a reworded paraphrase query. Its hard
+  negative shares the subject but uses a different relation, keeping the query
+  answerable while creating a close retrieval competitor. Half of the
+  distractors include target relation/object vocabulary; the rest are generic
+  noise. Reports break retrieval metrics out by query type and include a
+  target-versus-negative pairwise win rate.
+- The default accuracy corpus has 100 target facts, 100 same-subject hard
+  negatives, and 250 distractors per run (200 queries). Search scaling samples
+  text from documents present at each measured corpus size.
 - Output includes the checkpoint file hash, corpus sizes, seeds, result limit,
   and collection name. Runtime memory fields are Go runtime readings, not RSS.
 

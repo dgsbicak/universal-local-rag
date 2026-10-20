@@ -85,7 +85,7 @@ func main() {
 	fmt.Printf("   Count:         %d\n", *count)
 	fmt.Printf("   Mock Embedder: %v\n", *mockEmbedder)
 	fmt.Printf("   Verbose:       %v\n", *verbose)
-	fmt.Printf("   Accuracy:      Facts=%d, Distractors=%d, TopK=%d\n", *accuracyCount, *accuracyDistractors, accuracySearchK)
+	fmt.Printf("   Accuracy:      Facts=%d, Queries/run=%d, Distractors=%d, TopK=%d\n", *accuracyCount, *accuracyCount*2, *accuracyDistractors, accuracySearchK)
 	fmt.Println()
 
 	// 4. Initialize Components
@@ -212,7 +212,8 @@ func main() {
 	if *mockEmbedder {
 		fmt.Println("⚠️ Skipping Accuracy Suite (Mock Embedder provides no semantic value)")
 	} else {
-		runs := make([][4]float64, *accuracyRuns)
+		runsByType := map[string][][4]float64{"easy": {}, "paraphrase": {}}
+		hardNegativeRuns := make([]float64, *accuracyRuns)
 		for run := 0; run < *accuracyRuns; run++ {
 			// The collection is unique to this benchmark invocation; reset it so
 			// each independently seeded corpus is evaluated in isolation.
@@ -231,8 +232,8 @@ func main() {
 				}
 			}
 
-			hitsAt1, hitsAt3, hitsAt5 := 0, 0, 0
-			sumMRR := 0.0
+			hitsByType := map[string][4]float64{"easy": {}, "paraphrase": {}}
+			pairWins, pairCount := 0, 0
 			for _, ac := range accuracyCases {
 				results, err := m.Search(ctx, ac.Query, accuracySearchK)
 				if err != nil {
@@ -240,6 +241,7 @@ func main() {
 				}
 
 				foundAtRank := -1
+				negativeAtRank := -1
 				for rank, result := range results {
 					fullContent, err := s.GetChunk(ctx, result.Filepath, result.ChunkID)
 					if err != nil {
@@ -247,48 +249,63 @@ func main() {
 					}
 					if strings.Contains(fullContent, ac.Fact) {
 						foundAtRank = rank + 1
-						break
 					}
-					if *verbose {
+					if strings.Contains(fullContent, ac.NegativeFact) {
+						negativeAtRank = rank + 1
+					}
+					if *verbose && !strings.Contains(fullContent, ac.Fact) {
 						fmt.Printf("      [Miss] Rank %d: Score %.4f, File %s (Expected fact: %q)\n", rank+1, result.Score, result.Filepath, ac.Fact)
 					}
 				}
 
+				counts := hitsByType[ac.QueryType]
+				counts[0] += boolFloat(foundAtRank > 0 && foundAtRank <= 1)
+				counts[1] += boolFloat(foundAtRank > 0 && foundAtRank <= 3)
+				counts[2] += boolFloat(foundAtRank > 0 && foundAtRank <= 5)
 				if foundAtRank > 0 {
-					if foundAtRank <= 1 {
-						hitsAt1++
+					counts[3] += 1 / float64(foundAtRank)
+				}
+				hitsByType[ac.QueryType] = counts
+				if ac.QueryType == "easy" {
+					pairCount++
+					if foundAtRank > 0 && (negativeAtRank < 0 || foundAtRank < negativeAtRank) {
+						pairWins++
 					}
-					if foundAtRank <= 3 {
-						hitsAt3++
-					}
-					if foundAtRank <= 5 {
-						hitsAt5++
-					}
-					sumMRR += 1 / float64(foundAtRank)
-				} else if *verbose {
+				}
+				if foundAtRank < 0 && *verbose {
 					fmt.Printf("      [Miss] Fact not in top %d results\n", accuracySearchK)
 				}
 			}
 
-			queryCount := float64(len(accuracyCases))
-			runs[run] = [4]float64{
-				float64(hitsAt1) / queryCount,
-				float64(hitsAt3) / queryCount,
-				float64(hitsAt5) / queryCount,
-				sumMRR / queryCount,
+			for queryType, counts := range hitsByType {
+				queryCount := float64(*accuracyCount)
+				result := [4]float64{
+					counts[0] / queryCount,
+					counts[1] / queryCount,
+					counts[2] / queryCount,
+					counts[3] / queryCount,
+				}
+				runsByType[queryType] = append(runsByType[queryType], result)
 			}
-			fmt.Printf("   Run %d (seed %d): Hit@1 %.3f, @3 %.3f, @5 %.3f, MRR %.3f\n", run+1, runSeed, runs[run][0], runs[run][1], runs[run][2], runs[run][3])
-			fmt.Printf("      Corpus: %d docs (%d facts, %d hard negatives, %d distractors), %d queries\n", len(allDocs), *accuracyCount, *accuracyCount, *accuracyDistractors, len(accuracyCases))
-			if *verbose {
-				fmt.Printf("      Hits: @1=%d/%d, @3=%d, @5=%d\n", hitsAt1, *accuracyCount, hitsAt3, hitsAt5)
+			hardNegativeRuns[run] = float64(pairWins) / float64(pairCount)
+			fmt.Printf("   Run %d (seed %d):\n", run+1, runSeed)
+			for _, queryType := range []string{"easy", "paraphrase"} {
+				result := runsByType[queryType][run]
+				fmt.Printf("      %s (%d queries): Hit@1 %.3f, @3 %.3f, @5 %.3f, MRR %.3f\n", queryType, *accuracyCount, result[0], result[1], result[2], result[3])
 			}
+			fmt.Printf("      Same-subject hard-negative pairwise win rate: %.3f\n", hardNegativeRuns[run])
+			fmt.Printf("      Corpus: %d docs (%d target facts, %d same-subject negatives, %d distractors), %d queries\n", len(allDocs), *accuracyCount, *accuracyCount, *accuracyDistractors, len(accuracyCases))
 		}
 
 		labels := []string{"Hit@1", "Hit@3", "Hit@5", "MRR"}
-		for metric, label := range labels {
-			mean, stddev := meanAndStdDev(runs, metric)
-			fmt.Printf("✅ Accuracy %s across %d runs: %.3f ± %.3f (mean ± SD)\n", label, len(runs), mean, stddev)
+		for _, queryType := range []string{"easy", "paraphrase"} {
+			for metric, label := range labels {
+				mean, stddev := meanAndStdDev(runsByType[queryType], metric)
+				fmt.Printf("✅ Accuracy %s %s across %d runs: %.3f ± %.3f (mean ± SD)\n", queryType, label, *accuracyRuns, mean, stddev)
+			}
 		}
+		mean, stddev := meanFloatAndStdDev(hardNegativeRuns)
+		fmt.Printf("✅ Same-subject hard-negative pairwise win rate across %d runs: %.3f ± %.3f (mean ± SD)\n", len(hardNegativeRuns), mean, stddev)
 	}
 
 	// --- SUITE 4: Resource Telemetry ---
@@ -316,7 +333,7 @@ func main() {
 	fmt.Printf("   Seed:          %d\n", *seed)
 	fmt.Printf("   Run ID:        %s\n", runID)
 	fmt.Printf("   Scaling docs:  %d\n", currentCount)
-	fmt.Printf("   Accuracy:      facts=%d, hard_negatives=%d, distractors=%d, queries/run=%d, runs=%d, result_limit=%d\n", *accuracyCount, *accuracyCount, *accuracyDistractors, *accuracyCount, *accuracyRuns, accuracySearchK)
+	fmt.Printf("   Accuracy:      facts=%d, same_subject_negatives=%d, distractors=%d, queries/run=%d (easy + paraphrase), runs=%d, result_limit=%d\n", *accuracyCount, *accuracyCount, *accuracyDistractors, *accuracyCount*2, *accuracyRuns, accuracySearchK)
 	fmt.Println("--------------------------------------------------")
 }
 
@@ -365,5 +382,28 @@ func meanAndStdDev(runs [][4]float64, metric int) (float64, float64) {
 		variance += delta * delta
 	}
 	variance /= float64(len(runs))
+	return mean, math.Sqrt(variance)
+}
+
+func boolFloat(value bool) float64 {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func meanFloatAndStdDev(values []float64) (float64, float64) {
+	var mean float64
+	for _, value := range values {
+		mean += value
+	}
+	mean /= float64(len(values))
+
+	var variance float64
+	for _, value := range values {
+		delta := value - mean
+		variance += delta * delta
+	}
+	variance /= float64(len(values))
 	return mean, math.Sqrt(variance)
 }

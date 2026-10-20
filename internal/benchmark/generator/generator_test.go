@@ -66,24 +66,26 @@ func TestGenerator_GenerateRandomDocuments(t *testing.T) {
 func TestGenerator_GenerateAccuracyCorpusQueriesIdentifyFacts(t *testing.T) {
 	gen := New(42)
 	cases, docs := gen.GenerateAccuracyCorpus(20, 50)
-	if len(cases) != 20 || len(docs) != 90 {
-		t.Fatalf("got %d cases and %d documents, want 20 and 90", len(cases), len(docs))
+	if len(cases) != 40 || len(docs) != 90 {
+		t.Fatalf("got %d cases and %d documents, want 40 and 90", len(cases), len(docs))
 	}
 
 	queries := make(map[string]struct{}, len(cases))
-	facts := make(map[string]struct{}, len(cases))
+	facts := make(map[string]struct{}, len(cases)/2)
 	for i, testCase := range cases {
 		if _, exists := queries[testCase.Query]; exists {
 			t.Errorf("query %q is duplicated", testCase.Query)
 		}
 		queries[testCase.Query] = struct{}{}
-		if _, exists := facts[testCase.Fact]; exists {
-			t.Errorf("fact %q is duplicated", testCase.Fact)
+		if testCase.QueryType == "easy" {
+			if _, exists := facts[testCase.Fact]; exists {
+				t.Errorf("fact %q is duplicated", testCase.Fact)
+			}
+			facts[testCase.Fact] = struct{}{}
 		}
-		facts[testCase.Fact] = struct{}{}
 
 		_, _, object := gen.parseFact(testCase.Fact)
-		if strings.Contains(testCase.Query, object) || strings.Contains(testCase.Query, fmt.Sprintf("record %d", i)) {
+		if strings.Contains(testCase.Query, object) || strings.Contains(testCase.Query, fmt.Sprintf("record %d", i/2)) {
 			t.Errorf("query %q leaks the answer or record ID for fact %q", testCase.Query, testCase.Fact)
 		}
 		if subject, _, _ := gen.parseFact(testCase.Fact); !strings.Contains(testCase.Query, subject) {
@@ -92,5 +94,13 @@ func TestGenerator_GenerateAccuracyCorpusQueriesIdentifyFacts(t *testing.T) {
 		if !strings.Contains(testCase.Doc.Content, testCase.Fact) {
 			t.Errorf("document does not contain its ground-truth fact %q", testCase.Fact)
 		}
+		targetSubject, targetAction, _ := gen.parseFact(testCase.Fact)
+		negativeSubject, negativeAction, _ := gen.parseFact(testCase.NegativeFact)
+		if targetSubject != negativeSubject || targetAction == negativeAction {
+			t.Errorf("negative fact %q must share subject %q and use a different relation from %q", testCase.NegativeFact, targetSubject, targetAction)
+		}
+	}
+	if len(facts) != 20 {
+		t.Errorf("got %d unique target facts, want 20", len(facts))
 	}
 }
