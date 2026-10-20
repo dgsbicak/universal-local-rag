@@ -15,16 +15,22 @@ func TestTokenizerIntegration(t *testing.T) {
 
 	// Use the explicit vocab path from config if available, otherwise fallback to a default
 	vocabPath := cfg.TokenizerVocabPath
+	modelType := cfg.ModelType
+	padToken := cfg.PadToken
+	unkToken := cfg.UnkToken
 	if vocabPath == "" {
-		vocabPath = "models/ultrabert/vocab.txt"
+		vocabPath = "../../models/ultrabert/vocab.txt"
+		modelType = "ultrabert"
+		padToken = "<|endoftext|>"
+		unkToken = "<|endoftext|>"
 	}
 
 	tokenizer, err := NewFromVocabFile(
 		vocabPath,
 		cfg.MaxSeqLen,
-		cfg.PadToken,
-		cfg.UnkToken,
-		cfg.ModelType,
+		padToken,
+		unkToken,
+		modelType,
 	)
 	if err != nil {
 		t.Fatalf("failed to create tokenizer with path %q: %v", vocabPath, err)

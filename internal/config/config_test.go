@@ -46,7 +46,7 @@ func TestLoadFromEnv_DefaultValues(t *testing.T) {
 		{"MAX_BATCH_SIZE", "MAX_BATCH_SIZE", 10},
 		{"MODEL_DIMENSIONS", "MODEL_DIMENSIONS", 384},
 		{"MAX_SEQ_LEN", "MAX_SEQ_LEN", 512},
-		{"QUERY_INSTRUCTION", "QUERY_INSTRUCTION", "Represent this sentence for searching relevant passages: "},
+		{"QUERY_INSTRUCTION", "QUERY_INSTRUCTION", ""},
 		{"PAD_TOKEN", "PAD_TOKEN", "[PAD]"},
 		{"UNK_TOKEN", "UNK_TOKEN", "[UNK]"},
 		{"QDRANT_HOST", "QDRANT_HOST", "localhost"},
@@ -148,6 +148,7 @@ func clearEnvVars() {
 	os.Unsetenv("QUERY_INSTRUCTION")
 	os.Unsetenv("PAD_TOKEN")
 	os.Unsetenv("UNK_TOKEN")
+	os.Unsetenv("POST_PROCESSING_TYPE")
 	os.Unsetenv("QDRANT_HOST")
 	os.Unsetenv("QDRANT_PORT")
 	os.Unsetenv("DATABASE_NAME")

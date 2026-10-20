@@ -12,7 +12,6 @@ import (
 
 	onnxruntime "github.com/yalue/onnxruntime_go"
 	"local-rag-mcp/internal/config"
-	"local-rag-mcp/internal/tokenizer"
 )
 
 var (
@@ -27,12 +26,12 @@ type Embedder interface {
 	Close() error
 }
 
-// PostProcessor defines how to convert raw tensor outputs into embeddings.
+// PostProcessor defines how to pool token-level model outputs into vectors.
 type PostProcessor interface {
 	Process(data []float32, batchSize, seqLen, dim int, attentionMask []int64) [][]float32
 }
 
-// MeanPoolingPostProcessor implements mean pooling and L2 normalization.
+// MeanPoolingPostProcessor averages the active token vectors.
 type MeanPoolingPostProcessor struct{}
 
 func (p *MeanPoolingPostProcessor) Process(data []float32, batchSize, seqLen, dim int, attentionMask []int64) [][]float32 {
@@ -57,23 +56,12 @@ func (p *MeanPoolingPostProcessor) Process(data []float32, batchSize, seqLen, di
 			}
 		}
 
-		var norm float64
-		for k := 0; k < dim; k++ {
-			norm += float64(embedding[k] * embedding[k])
-		}
-		norm = math.Sqrt(norm)
-
-		if norm > 0 {
-			for k := 0; k < dim; k++ {
-				embedding[k] = float32(float64(embedding[k]) / norm)
-			}
-		}
 		embeddings[i] = embedding
 	}
 	return embeddings
 }
 
-// ClsPoolingPostProcessor implements CLS token selection and L2 normalization.
+// ClsPoolingPostProcessor selects the first token vector.
 type ClsPoolingPostProcessor struct{}
 
 func (p *ClsPoolingPostProcessor) Process(data []float32, batchSize, seqLen, dim int, attentionMask []int64) [][]float32 {
@@ -82,17 +70,6 @@ func (p *ClsPoolingPostProcessor) Process(data []float32, batchSize, seqLen, dim
 		embedding := make([]float32, dim)
 		copy(embedding, data[i*seqLen*dim:i*seqLen*dim+dim])
 
-		var norm float64
-		for k := 0; k < dim; k++ {
-			norm += float64(embedding[k] * embedding[k])
-		}
-		norm = math.Sqrt(norm)
-
-		if norm > 0 {
-			for k := 0; k < dim; k++ {
-				embedding[k] = float32(float64(embedding[k]) / norm)
-			}
-		}
 		embeddings[i] = embedding
 	}
 	return embeddings
@@ -101,13 +78,13 @@ func (p *ClsPoolingPostProcessor) Process(data []float32, batchSize, seqLen, dim
 // onnxEmbedder implements the Embedder interface.
 type onnxEmbedder struct {
 	session          *onnxruntime.DynamicAdvancedSession
-	tokenizer        *tokenizer.Tokenizer
+	tokenizer        textTokenizer
+	adapter          modelAdapter
 	postProcessor    PostProcessor
 	batchSize        int
 	maxSeqLen        int
 	modelDimensions  int
 	queryInstruction string
-	modelType        string
 }
 
 // New creates a new Embedder based on the provided configuration.
@@ -116,6 +93,22 @@ func New(cfg *config.Config) (Embedder, error) {
 }
 
 func createOnnxEmbedder(cfg *config.Config) (Embedder, error) {
+	adapter, err := newModelAdapter(cfg.ModelType)
+	if err != nil {
+		return nil, err
+	}
+	tokenizer, err := adapter.NewTokenizer(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("initialize %s tokenizer: %w", adapter.Name(), err)
+	}
+	postProcessor, err := adapter.PostProcessor(cfg.PostProcessingType)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ModelDimensions <= 0 || cfg.MaxSeqLen <= 0 || cfg.MaxBatchSize <= 0 {
+		return nil, fmt.Errorf("model dimensions, max sequence length, and batch size must be positive")
+	}
+
 	initOnce.Do(func() {
 		lib, err := findOnnxLib()
 		if err != nil {
@@ -141,35 +134,20 @@ func createOnnxEmbedder(cfg *config.Config) (Embedder, error) {
 		return nil, initErr
 	}
 
-	tokenizer, err := tokenizer.NewFromVocabFile(cfg.TokenizerVocabPath, cfg.MaxSeqLen, cfg.PadToken, cfg.UnkToken, cfg.ModelType)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create tokenizer: %w", err)
-	}
-
 	session, err := onnxruntime.NewDynamicAdvancedSession(cfg.ModelPath, cfg.ModelInputNames, cfg.ModelOutputNames, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create ONNX session: %w", err)
 	}
 
-	var postProcessor PostProcessor
-	switch cfg.PostProcessingType {
-	case "mean":
-		postProcessor = &MeanPoolingPostProcessor{}
-	case "cls":
-		postProcessor = &ClsPoolingPostProcessor{}
-	default:
-		return nil, fmt.Errorf("unsupported post-processing type: %s", cfg.PostProcessingType)
-	}
-
 	return &onnxEmbedder{
 		session:          session,
 		tokenizer:        tokenizer,
+		adapter:          adapter,
 		postProcessor:    postProcessor,
 		batchSize:        cfg.MaxBatchSize,
 		maxSeqLen:        cfg.MaxSeqLen,
 		modelDimensions:  cfg.ModelDimensions,
 		queryInstruction: cfg.QueryInstruction,
-		modelType:        cfg.ModelType,
 	}, nil
 }
 
@@ -203,7 +181,7 @@ func (e *onnxEmbedder) EmbedText(ctx context.Context, texts []string) ([][]float
 	defer attentionMaskTensor.Destroy()
 
 	var typeIDTensor *onnxruntime.Tensor[int64]
-if e.modelType != "ultrabert" && e.modelType != "bge" {
+	if e.adapter.UsesTokenTypeIDs() {
 		typeIDTensor, err = onnxruntime.NewTensor([]int64{int64(numTexts), int64(e.maxSeqLen)}, flattenInt64(tokenTypeIDsList, numTexts, e.maxSeqLen))
 		if err != nil {
 			return nil, fmt.Errorf("failed to create token_type_ids tensor: %w", err)
@@ -231,7 +209,7 @@ if e.modelType != "ultrabert" && e.modelType != "bge" {
 	if err := ioBinding.BindInput("attention_mask", attentionMaskTensor); err != nil {
 		return nil, fmt.Errorf("failed to bind attention_mask: %w", err)
 	}
-if e.modelType != "ultrabert" && e.modelType != "bge" {
+	if e.adapter.UsesTokenTypeIDs() {
 		if err := ioBinding.BindInput("token_type_ids", typeIDTensor); err != nil {
 			return nil, fmt.Errorf("failed to bind token_type_ids: %w", err)
 		}
@@ -245,16 +223,29 @@ if e.modelType != "ultrabert" && e.modelType != "bge" {
 	}
 
 	attentionMaskFlat := flattenInt64(attentionMaskList, numTexts, e.maxSeqLen)
-	return e.postProcessor.Process(outputTensor.GetData(), numTexts, e.maxSeqLen, e.modelDimensions, attentionMaskFlat), nil
+	embeddings := e.postProcessor.Process(outputTensor.GetData(), numTexts, e.maxSeqLen, e.modelDimensions, attentionMaskFlat)
+	normalizeEmbeddings(embeddings)
+	return embeddings, nil
 }
 
-
+func normalizeEmbeddings(embeddings [][]float32) {
+	for _, embedding := range embeddings {
+		var squaredNorm float64
+		for _, value := range embedding {
+			squaredNorm += float64(value * value)
+		}
+		if squaredNorm == 0 {
+			continue
+		}
+		norm := float32(math.Sqrt(squaredNorm))
+		for i := range embedding {
+			embedding[i] /= norm
+		}
+	}
+}
 
 func (e *onnxEmbedder) EmbedQuery(ctx context.Context, query string) ([]float32, error) {
-	q := query
-	if strings.ToLower(e.modelType) == "bge" && e.queryInstruction != "" {
-		q = e.queryInstruction + query
-	}
+	q := e.adapter.FormatQuery(query, e.queryInstruction)
 	embeddings, err := e.EmbedText(ctx, []string{q})
 	if err != nil {
 		return nil, err
@@ -356,4 +347,3 @@ func findOnnxLib() (string, error) {
 	}
 	return "", fmt.Errorf("ONNX runtime shared library not found")
 }
-

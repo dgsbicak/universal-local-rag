@@ -18,7 +18,8 @@ The Chunker is responsible for breaking down large text files into smaller, sema
 The Embedder converts text into numerical vectors (embeddings) that represent the semantic meaning of the text.
 
 - **Technology**: It uses the **ONNX Runtime** to run pre-trained transformer models locally. This ensures high performance and complete privacy.
-- **Mechanism**: It loads a model (like `all-MiniLM-L6-v2`) and processes text through it to produce a vector of a specific dimension (e.g., 384).
+- **Model adapters**: BGE and UltraBERT have separate adapters for tokenizer construction, query formatting, token type inputs, and default pooling. The shared ONNX runner performs inference and applies common vector normalization.
+- **Mechanism**: It loads the selected model and processes text through it to produce a vector of the configured dimension.
 - **Batching**: To optimize performance, the embedder supports batch processing, allowing multiple chunks to be embedded in a single pass.
 
 ## 3. Indexer (`internal/indexer`)

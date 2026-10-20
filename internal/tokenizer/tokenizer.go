@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -64,38 +65,103 @@ func (s *WordPieceStrategy) TokenizeWord(vocab map[string]int64, unkToken string
 	return res
 }
 
-// BPEStrategy implements a BPE-style greedy matching without forced '##' prefixes.
+// BPEStrategy implements byte-level BPE with vocabulary IDs as merge ranks.
 type BPEStrategy struct{}
 
 func (s *BPEStrategy) TokenizeWord(vocab map[string]int64, unkToken string, word string) []string {
-	runes := []rune(word)
-	if len(runes) > 20 {
-		return []string{unkToken}
-	}
+	return s.TokenizeText(vocab, word)
+}
 
-	var res []string
-
-	for len(runes) > 0 {
-		found := false
-		// Try longest prefix (greedy match)
-		for i := len(runes); i > 0; i-- {
-			prefix := string(runes[:i])
-
-			if _, ok := vocab[prefix]; ok {
-				res = append(res, prefix)
-				runes = runes[i:]
-				found = true
+// TokenizeText applies byte-level BPE using vocabulary IDs as merge ranks.
+func (s *BPEStrategy) TokenizeText(vocab map[string]int64, text string) []string {
+	var tokens []string
+	for _, pretoken := range byteLevelPretokenize(text) {
+		encoded := byteLevelEncode(pretoken)
+		pieces := make([]string, 0, len(encoded))
+		for _, symbol := range encoded {
+			pieces = append(pieces, string(symbol))
+		}
+		for {
+			mergeIndex := -1
+			mergeRank := int64(^uint64(0) >> 1)
+			for i := 0; i+1 < len(pieces); i++ {
+				if rank, ok := vocab[pieces[i]+pieces[i+1]]; ok && rank < mergeRank {
+					mergeIndex = i
+					mergeRank = rank
+				}
+			}
+			if mergeIndex == -1 {
 				break
 			}
+			pieces[mergeIndex] += pieces[mergeIndex+1]
+			pieces = append(pieces[:mergeIndex+1], pieces[mergeIndex+2:]...)
 		}
+		tokens = append(tokens, pieces...)
+	}
+	return tokens
+}
 
-		if !found {
-			res = append(res, unkToken)
-			break
+// This follows the GPT-2 byte-level pre-tokenization pattern used by the
+// UltraBERT tokenizer.json. Go's regexp package does not support lookahead, so
+// the final whitespace alternatives are simplified to a single whitespace run.
+var byteLevelPretokenizer = regexp.MustCompile(`(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+`)
+
+func byteLevelPretokenize(text string) []string {
+	pretokens := byteLevelPretokenizer.FindAllString(text, -1)
+	for i := 0; i+1 < len(pretokens); i++ {
+		whitespace := []rune(pretokens[i])
+		next := []rune(pretokens[i+1])
+		if len(whitespace) <= 1 || strings.TrimSpace(pretokens[i]) != "" || len(next) == 0 || !unicode.IsLetter(next[0]) {
+			continue
 		}
+		lastWhitespace := whitespace[len(whitespace)-1]
+		if lastWhitespace == '\n' || lastWhitespace == '\r' {
+			continue
+		}
+		pretokens[i] = string(whitespace[:len(whitespace)-1])
+		pretokens[i+1] = string(lastWhitespace) + pretokens[i+1]
+	}
+	return pretokens
+}
+
+var byteLevelEncoder = newByteLevelEncoder()
+
+func byteLevelEncode(text string) []rune {
+	encoded := make([]rune, 0, len(text))
+	for _, value := range []byte(text) {
+		encoded = append(encoded, byteLevelEncoder[value])
+	}
+	return encoded
+}
+
+func newByteLevelEncoder() [256]rune {
+	var byteToRune [256]rune
+	var printable []int
+	for value := 33; value <= 126; value++ {
+		printable = append(printable, value)
+	}
+	for value := 161; value <= 172; value++ {
+		printable = append(printable, value)
+	}
+	for value := 174; value <= 255; value++ {
+		printable = append(printable, value)
 	}
 
-	return res
+	printableSet := make(map[int]bool, len(printable))
+	for _, value := range printable {
+		printableSet[value] = true
+		byteToRune[value] = rune(value)
+	}
+	extraRune := 256
+	for value := 0; value < 256; value++ {
+		if printableSet[value] {
+			continue
+		}
+		byteToRune[value] = rune(extraRune)
+		extraRune++
+	}
+
+	return byteToRune
 }
 
 // Tokenizer converts text into tokens using a selected tokenization strategy.
@@ -107,7 +173,7 @@ type Tokenizer struct {
 	strategy  TokenizationStrategy
 }
 
-// NewFromVocabFile loads a BERT vocab.txt and builds the WordPiece table.
+// NewFromVocabFile loads a line-oriented model vocabulary and selects its tokenizer strategy.
 func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken string, modelType string) (*Tokenizer, error) {
 	fmt.Fprintf(os.Stderr, "DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s', modelType='%s'\n", padToken, unkToken, modelType)
 	file, err := os.Open(path)
@@ -184,6 +250,11 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 	default:
 		strategy = &WordPieceStrategy{}
 	}
+	if _, ok := strategy.(*BPEStrategy); ok {
+		if err := validateByteLevelVocabulary(vocab); err != nil {
+			return nil, err
+		}
+	}
 
 	return &Tokenizer{
 		vocab:     vocab,
@@ -194,38 +265,47 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 	}, nil
 }
 
-// Encode tokenizes `text` with the selected strategy.
-func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, attentionMask []int64, typeIDs []int64) {
-	// 1. Preprocess: NFC normalization and lowercase.
-	text = norm.NFC.String(text)
-	text = strings.ToLower(text)
-
-	// 2. Split on regex boundaries.
-	re := regexp.MustCompile(`[^\p{L}\p{N}_!?.]+`)
-	words := re.Split(text, -1)
-
-	var tokens []string
-	if addSpecial {
-		if t.padToken == "<|endoftext|>" {
-			tokens = append(tokens, "<|endoftext|>")
-		} else {
-			tokens = append(tokens, "[CLS]")
-		}
-	}
-
-	for _, word := range words {
-		if word == "" {
+func validateByteLevelVocabulary(vocab map[string]int64) error {
+	for value := 9; value <= 126; value++ {
+		if value > 13 && value < 32 {
 			continue
 		}
-		// 3. Use the strategy for greedy matching per word chunk
-		wordTokens := t.strategy.TokenizeWord(t.vocab, t.unkToken, word)
-		tokens = append(tokens, wordTokens...)
+		symbol := string(byteLevelEncode(string([]byte{byte(value)}))[0])
+		if _, ok := vocab[symbol]; !ok {
+			return fmt.Errorf("byte-level BPE vocabulary is missing byte symbol %q", symbol)
+		}
+	}
+	return nil
+}
+
+// Encode tokenizes `text` with the selected strategy.
+func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, attentionMask []int64, typeIDs []int64) {
+	var tokens []string
+	if strategy, ok := t.strategy.(*BPEStrategy); ok {
+		if addSpecial {
+			// UltraBERT's tokenizer post-processor adds only the BOS token for
+			// single text inputs. Its pad/EOS token is not appended to each input.
+			tokens = append(tokens, "<|endoftext|>")
+		}
+		tokens = append(tokens, strategy.TokenizeText(t.vocab, text)...)
+	} else {
+		// BERT-style tokenizers use their established Unicode normalization and
+		// CLS/SEP framing. UltraBERT's tokenizer.json has no normalizer.
+		text = norm.NFC.String(text)
+		text = strings.ToLower(text)
+		if addSpecial {
+			tokens = append(tokens, "[CLS]")
+		}
+		re := regexp.MustCompile(`[^\p{L}\p{N}_!?.]+`)
+		for _, word := range re.Split(text, -1) {
+			if word != "" {
+				tokens = append(tokens, t.strategy.TokenizeWord(t.vocab, t.unkToken, word)...)
+			}
+		}
 	}
 
 	if addSpecial {
-		if t.padToken == "<|endoftext|>" {
-			tokens = append(tokens, "<|endoftext|>")
-		} else {
+		if _, isBPE := t.strategy.(*BPEStrategy); !isBPE {
 			tokens = append(tokens, "[SEP]")
 		}
 	}
@@ -279,4 +359,3 @@ func (t *Tokenizer) wordPiece(word string) []string {
 func (t *Tokenizer) unkTokenID() int64 {
 	return t.vocab[t.unkToken]
 }
-
