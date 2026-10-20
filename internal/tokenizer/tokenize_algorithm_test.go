@@ -5,7 +5,7 @@ import (
 )
 
 func TestWordPiece_Algorithms(t *testing.T) {
-	tokenizer, err := NewFromVocabFile("testfixtures/mini-vocab.txt", 512, "[PAD]", "[UNK]")
+	tokenizer, err := NewFromVocabFile("testfixtures/mini-vocab.txt", 512, "[PAD]", "[UNK]", "wordpiece")
 	if err != nil {
 		t.Skipf("Skipping tests: vocab file not found")
 	}

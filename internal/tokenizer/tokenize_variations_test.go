@@ -5,7 +5,7 @@ import (
 )
 
 func TestTokenizer_Encode_Variations(t *testing.T) {
-tokenizer, err := NewFromVocabFile("testfixtures/mini-vocab.txt", 512, "[PAD]", "[UNK]")
+tokenizer, err := NewFromVocabFile("testfixtures/mini-vocab.txt", 512, "[PAD]", "[UNK]", "wordpiece")
 if err != nil {
 t.Skipf("Skipping tests: vocab file not found")
 }
@@ -76,7 +76,7 @@ t.Errorf("Expected all type IDs to be 0, got %d", tid)
 }
 
 func TestTokenize_Consistency(t *testing.T) {
-tokenizer, err := NewFromVocabFile("testfixtures/mini-vocab.txt", 512, "[PAD]", "[UNK]")
+tokenizer, err := NewFromVocabFile("testfixtures/mini-vocab.txt", 512, "[PAD]", "[UNK]", "wordpiece")
 if err != nil {
 t.Skipf("Skipping tests: vocab file not found")
 }

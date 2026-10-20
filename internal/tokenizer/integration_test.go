@@ -24,6 +24,7 @@ func TestTokenizerIntegration(t *testing.T) {
 		cfg.MaxSeqLen,
 		cfg.PadToken,
 		cfg.UnkToken,
+		cfg.ModelType,
 	)
 	if err != nil {
 		t.Fatalf("failed to create tokenizer with path %q: %v", vocabPath, err)

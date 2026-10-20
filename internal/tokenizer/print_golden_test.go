@@ -8,7 +8,7 @@ import (
 
 func TestPrintGoldenValues(t *testing.T) {
 	vocabPath := "/home/dogus/.cache/universal-local-rag/models/bge-small-en-v1.5/vocab.txt"
-	tokenizer, err := NewFromVocabFile(vocabPath, 512, "[PAD]", "[UNK]")
+	tokenizer, err := NewFromVocabFile(vocabPath, 512, "[PAD]", "[UNK]", "wordpiece")
 	if err != nil {
 		t.Fatalf("failed to load vocab: %v", err)
 	}
