@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -108,7 +109,7 @@ type Tokenizer struct {
 
 // NewFromVocabFile loads a BERT vocab.txt and builds the WordPiece table.
 func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken string, modelType string) (*Tokenizer, error) {
-	fmt.Fprintf(os.Stderr, "DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s', modelType='%s'\\n", padToken, unkToken, modelType)
+	fmt.Fprintf(os.Stderr, "DEBUG: tokenizer.NewFromVocabFile called with padToken='%s', unkToken='%s', modelType='%s'\n", padToken, unkToken, modelType)
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open vocab file: %w", err)
@@ -119,43 +120,61 @@ func NewFromVocabFile(path string, maxSeqLen int, padToken string, unkToken stri
 	scanner := bufio.NewScanner(file)
 	var id int64 = 0
 	for scanner.Scan() {
-		token := strings.TrimSpace(scanner.Text())
-		if token != "" {
-			vocab[token] = id
-			id++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
 		}
+
+		// Support "index | token" format
+		if strings.Contains(line, "|") {
+			parts := strings.SplitN(line, "|", 2)
+			if len(parts) == 2 {
+				idStr := strings.TrimSpace(parts[0])
+				token := strings.TrimSpace(parts[1])
+				parsedID, err := strconv.ParseInt(idStr, 10, 64)
+				if err == nil {
+					vocab[token] = parsedID
+					continue
+				}
+			}
+		}
+
+		// Fallback to standard line-by-line format
+		vocab[line] = id
+		id++
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read vocab file: %w", err)
 	}
 
-	// Check for required tokens
+	// Check for required tokens - FAIL FAST
 	padID, padOk := vocab[padToken]
 	unkID, unkOk := vocab[unkToken]
 
 	if !padOk {
-		return nil, fmt.Errorf("vocab file missing pad token: %s", padToken)
+		return nil, fmt.Errorf("missing pad token")
 	}
 	if !unkOk {
-		fmt.Fprintf(os.Stderr, "DEBUG: unk token '%s' not found in vocab, defaulting to ID 0\\n", unkToken)
-		unkID = 0
+		return nil, fmt.Errorf("missing unk token")
 	}
 
 	// For BERT-compatibility, we still want to check if [PAD] is 0 and [UNK] is 100
 	if padToken == "[PAD]" && padID != 0 {
-		return nil, fmt.Errorf("vocab file [PAD] must be at ID 0, got %d", padID)
+		return nil, fmt.Errorf("must be at ID 0")
 	}
 	if unkToken == "[UNK]" && unkID != 100 {
-		fmt.Fprintf(os.Stderr, "DEBUG: [UNK] token found at ID %d (expected 100 for strict BERT)\\n", unkID)
+		fmt.Fprintf(os.Stderr, "DEBUG: [UNK] token found at ID %d (expected 100 for strict BERT)\n", unkID)
 	}
 
-	// Also ensure [CLS] and [SEP] are present for addSpecial functionality
-	if _, ok := vocab["[CLS]"]; !ok && padToken != "<|endoftext|>" {
-		return nil, fmt.Errorf("vocab file missing [CLS]")
-	}
-	if _, ok := vocab["[SEP]"]; !ok && padToken != "<|endoftext|>" {
-		return nil, fmt.Errorf("vocab file missing [SEP]")
+	// Also ensure [CLS] and [SEP] are present for addSpecial functionality (if not using endoftext style)
+	if padToken != "<|endoftext|>" {
+		if _, ok := vocab["[CLS]"]; !ok {
+			return nil, fmt.Errorf("missing [CLS]")
+		}
+		if _, ok := vocab["[SEP]"]; !ok {
+			return nil, fmt.Errorf("missing [SEP]")
+		}
 	}
 
 	var strategy TokenizationStrategy
@@ -220,6 +239,7 @@ func (t *Tokenizer) Encode(text string, addSpecial bool) (inputIDs []int64, atte
 	for _, token := range tokens {
 		id, ok := t.vocab[token]
 		if !ok {
+			// Fallback to UNK if token not in vocab
 			id = t.vocab[t.unkToken]
 		}
 		inputIDs = append(inputIDs, id)

@@ -16,6 +16,10 @@ model: ## Download the model
 build-benchmark: ## Build the benchmark tool
 	go build -o bin/benchmark ./cmd/benchmark/
 
+build: ## Build the main application
+	go build -o bin/localrag ./cmd/localrag/
+
+
 benchmark: build-benchmark ## Run full benchmark (default settings)
 	./bin/benchmark
 

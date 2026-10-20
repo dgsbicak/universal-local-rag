@@ -141,7 +141,7 @@ func createOnnxEmbedder(cfg *config.Config) (Embedder, error) {
 		return nil, initErr
 	}
 
-	tokenizer, err := tokenizer.NewFromVocabFile(cfg.TokenizerVocabPath, cfg.MaxSeqLen, cfg.PadToken, cfg.UnkToken)
+	tokenizer, err := tokenizer.NewFromVocabFile(cfg.TokenizerVocabPath, cfg.MaxSeqLen, cfg.PadToken, cfg.UnkToken, cfg.ModelType)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create tokenizer: %w", err)
 	}

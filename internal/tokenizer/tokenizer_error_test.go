@@ -15,7 +15,7 @@ if err := os.WriteFile(tempFile, vocabContent, 0644); err != nil {
 t.Fatalf("Failed to create temp file: %v", err)
 }
 
-_, err := NewFromVocabFile(tempFile, 512, "[PAD]", "[UNK]")
+_, err := NewFromVocabFile(tempFile, 512, "[PAD]", "[UNK]", "wordpiece")
 if err == nil {
 t.Errorf("Expected error for missing [PAD] token")
 } else if !strings.Contains(err.Error(), "missing pad token") {
@@ -31,7 +31,7 @@ if err := os.WriteFile(tempFile, vocabContent, 0644); err != nil {
 t.Fatalf("Failed to create temp file: %v", err)
 }
 
-_, err := NewFromVocabFile(tempFile, 512, "[PAD]", "[UNK]")
+_, err := NewFromVocabFile(tempFile, 512, "[PAD]", "[UNK]", "wordpiece")
 if err == nil {
 t.Errorf("Expected error for missing [CLS] and [SEP] tokens")
 } else if !strings.Contains(err.Error(), "missing [CLS]") && !strings.Contains(err.Error(), "missing [SEP]") {
@@ -47,7 +47,7 @@ if err := os.WriteFile(tempFile, vocabContent, 0644); err != nil {
 t.Fatalf("Failed to create temp file: %v", err)
 }
 
-_, err := NewFromVocabFile(tempFile, 512, "[PAD]", "[UNK]")
+_, err := NewFromVocabFile(tempFile, 512, "[PAD]", "[UNK]", "wordpiece")
 if err == nil {
 t.Errorf("Expected error for [PAD] not at ID 0")
 } else if !strings.Contains(err.Error(), "must be at ID 0") {
@@ -56,7 +56,7 @@ t.Errorf("Unexpected error message: %s", err.Error())
 })
 
 t.Run("NonExistentFile", func(t *testing.T) {
-_, err := NewFromVocabFile("/nonexistent/path/vocab.txt", 512, "[PAD]", "[UNK]")
+_, err := NewFromVocabFile("/nonexistent/path/vocab.txt", 512, "[PAD]", "[UNK]", "wordpiece")
 if err == nil {
 t.Errorf("Expected error for nonexistent file")
 } else if !strings.Contains(err.Error(), "failed to open vocab") {
