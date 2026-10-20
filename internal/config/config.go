@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -36,6 +38,8 @@ type Config struct {
 	StorageType  string // "qdrant", "fake"
 
 	// Server settings
+	MCPBindAddress string
+	MCPAuthToken   string
 	ServerPort     int
 	TimeoutSeconds int
 
@@ -77,6 +81,8 @@ func LoadFromEnv() (*Config, error) {
 		StorageType:  getEnvString("STORAGE_TYPE", "fake"),
 
 		ServerPort:     getEnvInt("SERVER_PORT", 22113),
+		MCPBindAddress: getEnvString("MCP_BIND_ADDRESS", "127.0.0.1"),
+		MCPAuthToken:   getEnvString("MCP_AUTH_TOKEN", ""),
 		TimeoutSeconds: getEnvInt("TIMEOUT_SECONDS", 30),
 
 		MaxStoreChars: getEnvInt("MAX_STORE_CHARS", 100000),
@@ -84,6 +90,30 @@ func LoadFromEnv() (*Config, error) {
 		SupportedExtensions: getEnvStringSlice("SUPPORTED_EXTENSIONS", []string{".md", ".txt", ".py", ".go", ".js", ".ts", ".json", ".rst", ".html"}),
 		MaxSearchLimit:      getEnvInt("MAX_SEARCH_LIMIT", 20),
 	}, nil
+}
+
+// ValidateHTTPAccess checks the security requirements for HTTP transports.
+func (c *Config) ValidateHTTPAccess() error {
+	address := strings.TrimSpace(c.MCPBindAddress)
+	if address == "" {
+		return fmt.Errorf("MCP_BIND_ADDRESS must not be empty")
+	}
+
+	if isLoopbackAddress(address) {
+		return nil
+	}
+	if strings.TrimSpace(c.MCPAuthToken) == "" {
+		return fmt.Errorf("MCP_AUTH_TOKEN is required when MCP_BIND_ADDRESS %q is not loopback", address)
+	}
+	return nil
+}
+
+func isLoopbackAddress(address string) bool {
+	if strings.EqualFold(address, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(address, "[]"))
+	return ip != nil && ip.IsLoopback()
 }
 
 // LoadFromFlags loads configuration from CLI flags and overrides env vars.

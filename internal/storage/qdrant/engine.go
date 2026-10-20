@@ -137,6 +137,7 @@ Id:      qdrant.NewIDNum(id),
 Vectors: qdrant.NewVectorsDense(r.Vector),
 Payload: map[string]*qdrant.Value{
 "filepath": qdrant.NewValueString(r.Filepath),
+"source_root": qdrant.NewValueString(r.SourceRoot),
 "chunk_id": qdrant.NewValueInt(int64(r.ChunkID)),
 "snippet":  qdrant.NewValueString(snippet),
 "content":  qdrant.NewValueString(r.Content),
@@ -150,6 +151,60 @@ CollectionName: q.dbName,
 Points:         points,
 })
 return err
+}
+
+func (q *QdrantEngine) ReplaceFile(ctx context.Context, filepath, sourceRoot string, records []storage.ChunkRecord) error {
+	for i := range records {
+		records[i].Filepath = filepath
+		records[i].SourceRoot = sourceRoot
+	}
+	if len(records) == 0 {
+		return q.DeleteFile(ctx, filepath)
+	}
+	if err := q.Insert(ctx, records); err != nil {
+		return err
+	}
+	minStaleID := float64(len(records))
+	_, err := q.client.Delete(ctx, &qdrant.DeletePoints{
+		CollectionName: q.dbName,
+		Points: qdrant.NewPointsSelectorFilter(&qdrant.Filter{Must: []*qdrant.Condition{
+			qdrant.NewMatchKeyword("filepath", filepath),
+			qdrant.NewRange("chunk_id", &qdrant.Range{Gte: &minStaleID}),
+		}}),
+	})
+	return err
+}
+
+func (q *QdrantEngine) ListFilesUnderRoot(ctx context.Context, sourceRoot string) ([]string, error) {
+	var offset *qdrant.PointId
+	files := make(map[string]struct{})
+	for {
+		limit := uint32(256)
+		response, err := q.client.Scroll(ctx, &qdrant.ScrollPoints{
+			CollectionName: q.dbName,
+			Filter: &qdrant.Filter{Must: []*qdrant.Condition{
+				qdrant.NewMatchKeyword("source_root", sourceRoot),
+			}},
+			Limit: &limit, Offset: offset, WithPayload: qdrant.NewWithPayloadInclude("filepath"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, point := range response {
+			if value, ok := point.Payload["filepath"]; ok {
+				files[value.GetStringValue()] = struct{}{}
+			}
+		}
+		if len(response) < int(limit) {
+			break
+		}
+		offset = response[len(response)-1].Id
+	}
+	result := make([]string, 0, len(files))
+	for filepath := range files {
+		result = append(result, filepath)
+	}
+	return result, nil
 }
 
 func (q *QdrantEngine) DeleteFile(ctx context.Context, filepath string) error {

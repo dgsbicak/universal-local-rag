@@ -63,6 +63,8 @@ bin/local-rag-mcp serve -t streamable-http   # HTTP, endpoint: http://127.0.0.1:
 bin/local-rag-mcp serve -t sse            # legacy SSE, endpoint: http://127.0.0.1:<SERVER_PORT>/sse
 ```
 
+HTTP transports bind to `127.0.0.1` by default. Set `MCP_AUTH_TOKEN` and `MCP_BIND_ADDRESS` to a trusted LAN interface address to let other devices connect. HTTP clients must send `Authorization: Bearer <MCP_AUTH_TOKEN>`; startup refuses a non-loopback bind without a token. Stdio clients are unchanged. Qdrant ports in Docker Compose are loopback-only, so access Qdrant through the MCP server rather than directly from LAN devices. See [configuration](documentation/06_configuration.md) for details.
+
 The server exposes the `search_knowledge` and `read_document_chunk` tools.
 
 #### Cline configuration (`cline_mcp_settings.json`)
@@ -85,4 +87,3 @@ The server exposes the `search_knowledge` and `read_document_chunk` tools.
 ## License
 
 [LICENSE](LICENSE)
-

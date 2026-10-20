@@ -12,83 +12,63 @@ import (
 	"local-rag-mcp/internal/storage"
 )
 
-// Indexer interface for indexing files.
+// Indexer indexes files beneath an explicitly selected source root.
 type Indexer interface {
-	// IndexFile indexes a single file.
-	IndexFile(ctx context.Context, path string) error
+	IndexFile(ctx context.Context, path, sourceRoot string) error
 }
 
-// indexer implements the Indexer interface.
 type indexer struct {
-	embedder  embedder.Embedder
-	storage   storage.Engine
-	chunker   *chunker.Chunker
+	embedder     embedder.Embedder
+	storage      storage.Engine
+	chunker      *chunker.Chunker
+	maxBatchSize int
 }
 
-// New creates a new indexer instance.
-func New(e embedder.Embedder, s storage.Engine, c *chunker.Chunker) Indexer {
-	return &indexer{
-		embedder: e,
-		storage:  s,
-		chunker:  c,
+func New(e embedder.Embedder, s storage.Engine, c *chunker.Chunker, maxBatchSize int) Indexer {
+	if maxBatchSize <= 0 {
+		maxBatchSize = 1
 	}
+	return &indexer{embedder: e, storage: s, chunker: c, maxBatchSize: maxBatchSize}
 }
 
-func (idx *indexer) IndexFile(ctx context.Context, path string) error {
-	// 1. Clean path
+func (idx *indexer) IndexFile(ctx context.Context, path, sourceRoot string) error {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("failed to get absolute path: %w", err)
 	}
-
-	// 2. Read file
 	content, err := os.ReadFile(absPath)
 	if err != nil {
 		return fmt.Errorf("failed to read file: %w", err)
 	}
-
-	// 3. Delete existing chunks for this file to ensure idempotency
-	if err := idx.storage.DeleteFile(ctx, absPath); err != nil {
-		return fmt.Errorf("failed to delete old chunks: %w", err)
-	}
-
-	// 4. Chunk the text
-	chunks := idx.chunker.SplitText(string(content))
-	if len(chunks) == 0 {
-		return nil
-	}
-
-	// 5. Embed and prepare records
-	var records []storage.ChunkRecord
-	var chunkTexts []string
-
-	for i, chunk := range chunks {
-		chunkTexts = append(chunkTexts, chunk.Text)
-		records = append(records, storage.ChunkRecord{
-			Filepath: absPath,
-			ChunkID:  i,
-			Content:  chunk.Text,
-		})
-	}
-
-	// Batch embedding to be efficient
-	embeddings, err := idx.embedder.EmbedText(ctx, chunkTexts)
+	absRoot, err := filepath.Abs(sourceRoot)
 	if err != nil {
-		return fmt.Errorf("failed to embed chunks: %w", err)
+		return fmt.Errorf("failed to get source root absolute path: %w", err)
 	}
 
-	if len(embeddings) != len(records) {
-		return fmt.Errorf("mismatch between embeddings (%d) and chunks (%d)", len(embeddings), len(records))
+	chunks := idx.chunker.SplitText(string(content))
+	records := make([]storage.ChunkRecord, len(chunks))
+	for start := 0; start < len(chunks); start += idx.maxBatchSize {
+		end := min(start+idx.maxBatchSize, len(chunks))
+		texts := make([]string, end-start)
+		for i := start; i < end; i++ {
+			texts[i-start] = chunks[i].Text
+		}
+		embeddings, err := idx.embedder.EmbedText(ctx, texts)
+		if err != nil {
+			return fmt.Errorf("failed to embed chunks %d-%d: %w", start, end-1, err)
+		}
+		if len(embeddings) != len(texts) {
+			return fmt.Errorf("mismatch between embeddings (%d) and chunks (%d)", len(embeddings), len(texts))
+		}
+		for i := start; i < end; i++ {
+			records[i] = storage.ChunkRecord{
+				Filepath: absPath, SourceRoot: absRoot, ChunkID: i,
+				Content: chunks[i].Text, Vector: embeddings[i-start],
+			}
+		}
 	}
-
-	for i := range records {
-		records[i].Vector = embeddings[i]
+	if err := idx.storage.ReplaceFile(ctx, absPath, absRoot, records); err != nil {
+		return fmt.Errorf("failed to replace indexed chunks: %w", err)
 	}
-
-	// 6. Insert into storage
-	if err := idx.storage.Insert(ctx, records); err != nil {
-		return fmt.Errorf("failed to insert chunks: %w", err)
-	}
-
 	return nil
 }

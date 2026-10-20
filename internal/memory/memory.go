@@ -58,13 +58,12 @@ func (m *memorizer) Store(ctx context.Context, text string, key string) (string,
 		}
 	}
 
-	// Idempotent: delete existing file if it exists to handle replacement.
-	// We ignore the error because DeleteFile is a no-op if none exist.
-	_ = m.storage.DeleteFile(ctx, filepath)
-
 	// 1. Split text into chunks
 	chunks := m.chunker.SplitText(text)
 	if len(chunks) == 0 {
+		if err := m.storage.ReplaceFile(ctx, filepath, "", nil); err != nil {
+			return "", fmt.Errorf("failed to replace stored knowledge: %w", err)
+		}
 		return filepath, nil
 	}
 
@@ -79,6 +78,9 @@ func (m *memorizer) Store(ctx context.Context, text string, key string) (string,
 	if err != nil {
 		return "", fmt.Errorf("failed to embed chunks: %w", err)
 	}
+	if len(embeddings) != len(chunks) {
+		return "", fmt.Errorf("mismatch between embeddings (%d) and chunks (%d)", len(embeddings), len(chunks))
+	}
 
 	// 4. Prepare records for insertion
 	records := make([]storage.ChunkRecord, len(chunks))
@@ -92,8 +94,8 @@ func (m *memorizer) Store(ctx context.Context, text string, key string) (string,
 	}
 
 	// 5. Insert into storage
-	if err := m.storage.Insert(ctx, records); err != nil {
-		return "", fmt.Errorf("failed to insert chunks: %w", err)
+	if err := m.storage.ReplaceFile(ctx, filepath, "", records); err != nil {
+		return "", fmt.Errorf("failed to replace stored knowledge: %w", err)
 	}
 
 	return filepath, nil
@@ -128,7 +130,6 @@ func (m *memorizer) Search(ctx context.Context, query string, limit int) ([]stor
 
 	return results, nil
 }
-
 
 func (m *memorizer) sanitizeKey(key string) string {
 	// lowercase

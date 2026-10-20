@@ -59,6 +59,31 @@ Manage the local Qdrant vector database:
 
 ## Coding Standards
 
+## Qdrant Backup and Restore
+
+Create collection snapshots through Qdrant's REST API. With the Compose service running, the Qdrant REST port is published only on loopback:
+
+```bash
+curl -X POST http://127.0.0.1:6333/collections/embeddings/snapshots
+```
+
+The response contains the snapshot filename. Download that file from Qdrant's snapshot endpoint and store it outside the `qdrant_data/` volume, preferably on another device or backup target. For example:
+
+```bash
+curl -o embeddings.snapshot \
+  http://127.0.0.1:6333/collections/embeddings/snapshots/embeddings-2026-10-20.snapshot
+```
+
+To restore a collection snapshot, upload it to Qdrant's recovery endpoint while the target collection is available:
+
+```bash
+curl -X POST \
+  'http://127.0.0.1:6333/collections/embeddings/snapshots/upload?priority=snapshot' \
+  -F 'snapshot=@embeddings.snapshot'
+```
+
+Replace the collection name and snapshot filename as needed. Test restores against a separate Qdrant instance before relying on a backup. See the [Qdrant snapshot documentation](https://qdrant.tech/documentation/operations/snapshots/) for version-specific details.
+
 - **Package Structure**: Follow the existing structure in `internal/`. Keep logic modular.
 - **Error Handling**: Always check for errors and wrap them with context where appropriate.
 - **Testing**: New features should ideally come with accompanying unit tests in a `*_test.go` file within the same package.

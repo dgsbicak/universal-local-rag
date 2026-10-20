@@ -130,6 +130,44 @@ f.files[r.Filepath] = true
 return nil
 }
 
+func (f *FakeEngine) ReplaceFile(ctx context.Context, filepath, sourceRoot string, records []storage.ChunkRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, record := range f.chunks {
+		if record.Filepath == filepath {
+			delete(f.chunks, key)
+		}
+	}
+	for _, record := range records {
+		record.Filepath = filepath
+		record.SourceRoot = sourceRoot
+		key := fmt.Sprintf("%s:%d", filepath, record.ChunkID)
+		f.chunks[key] = record
+	}
+	if len(records) == 0 {
+		delete(f.files, filepath)
+	} else {
+		f.files[filepath] = true
+	}
+	return nil
+}
+
+func (f *FakeEngine) ListFilesUnderRoot(ctx context.Context, sourceRoot string) ([]string, error) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	files := make(map[string]struct{})
+	for _, record := range f.chunks {
+		if record.SourceRoot == sourceRoot {
+			files[record.Filepath] = struct{}{}
+		}
+	}
+	result := make([]string, 0, len(files))
+	for filepath := range files {
+		result = append(result, filepath)
+	}
+	return result, nil
+}
+
 func (f *FakeEngine) DeleteFile(ctx context.Context, filepath string) error {
 f.mu.Lock()
 defer f.mu.Unlock()

@@ -23,8 +23,12 @@ The following table lists all available configuration options.
 | `QDRANT_HOST` | String | `localhost` | The hostname or IP address of the Qdrant server. |
 | `QDRANT_PORT` | Integer | `6334` | The port number used by Qdrant (typically 6334 for gRPC). |
 | `DATABASE_NAME` | String | `embeddings` | The name of the collection in Qdrant where data is stored. |
-| `SERVER_PORT` | Integer | `8080` | The port on which the MCP server (if using HTTP) will listen. |
+| `SERVER_PORT` | Integer | `22113` | The port on which the MCP server (if using HTTP) will listen. |
+| `MCP_BIND_ADDRESS` | String | `127.0.0.1` | Interface address for HTTP MCP transports. Use a LAN interface address only on a trusted home network. |
+| `MCP_AUTH_TOKEN` | String | Empty | Bearer token required by HTTP MCP clients when configured. Required when `MCP_BIND_ADDRESS` is not a loopback address. |
 | `TIMEOUT_SECONDS` | Integer | `30` | The timeout duration for server requests. |
+
+HTTP MCP transports (`streamable-http` and `sse`) default to loopback. When exposing them on a LAN interface, set a long random `MCP_AUTH_TOKEN`; startup fails if a non-loopback bind has no token. Requests must send `Authorization: Bearer <token>`. Stdio transport does not use this HTTP authentication setting. Qdrant's Compose ports are published on loopback and should remain host-local; LAN clients should reach the knowledge base through the authenticated MCP server.
 
 ## Example Configuration
 
@@ -41,6 +45,8 @@ MODEL_PATH=/home/user/models/my-model.onnx
 QDRANT_HOST=192.168.1.50
 QDRANT_PORT=6334
 DATABASE_NAME=my_knowledge_base
+MCP_BIND_ADDRESS=127.0.0.1
+MCP_AUTH_TOKEN=replace-with-a-long-random-token
 ```
 
 ### Setting variables in the terminal
@@ -71,5 +77,5 @@ services:
   qdrant:
     image: qdrant/qdrant
     ports:
-      - "6334:6334"
+      - "127.0.0.1:6334:6334"
 ```

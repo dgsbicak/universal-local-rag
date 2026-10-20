@@ -56,6 +56,14 @@ func (m *MockStorageEngine) GetChunk(ctx context.Context, filepath string, chunk
 
 func (m *MockStorageEngine) Insert(ctx context.Context, records []storage.ChunkRecord) error { return nil }
 
+func (m *MockStorageEngine) ReplaceFile(ctx context.Context, filepath, sourceRoot string, records []storage.ChunkRecord) error {
+	return nil
+}
+
+func (m *MockStorageEngine) ListFilesUnderRoot(ctx context.Context, sourceRoot string) ([]string, error) {
+	return nil, nil
+}
+
 func (m *MockStorageEngine) DeleteCollection(ctx context.Context) error { return nil }
 func (m *MockStorageEngine) DeleteFile(ctx context.Context, filepath string) error { return nil }
 

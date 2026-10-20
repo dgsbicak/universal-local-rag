@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -30,6 +31,12 @@ func (m *mockEmbedder) EmbedQuery(ctx context.Context, query string) ([]float32,
 }
 
 func (m *mockEmbedder) Close() error { return nil }
+
+type failingEmbedder struct{ mockEmbedder }
+
+func (f *failingEmbedder) EmbedText(context.Context, []string) ([][]float32, error) {
+	return nil, errors.New("embedding failed")
+}
 
 func TestMemorizer(t *testing.T) {
 	cfg := &config.Config{
@@ -85,6 +92,17 @@ func TestMemorizer(t *testing.T) {
 		}
 		if !strings.Contains(chunk, `New updated text`) {
 			t.Errorf("expected content to contain `New updated text`, got %s", chunk)
+		}
+	})
+
+	t.Run(`Failed replacement preserves prior note`, func(t *testing.T) {
+		_, err := New(cfg, &failingEmbedder{}, s).Store(ctx, `replacement should fail`, `test-key`)
+		if err == nil {
+			t.Fatal("expected embedding error")
+		}
+		chunk, err := s.GetChunk(ctx, `memory/test-key`, 0)
+		if err != nil || !strings.Contains(chunk, `New updated text`) {
+			t.Fatalf("previous keyed note was not preserved: content=%q error=%v", chunk, err)
 		}
 	})
 

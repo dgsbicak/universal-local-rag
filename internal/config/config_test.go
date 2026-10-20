@@ -185,6 +185,32 @@ func TestGetEnvInt_ParseErrors(t *testing.T) {
 	}
 }
 
+func TestHTTPAccessDefaultsToLoopback(t *testing.T) {
+	t.Setenv("MCP_BIND_ADDRESS", "")
+	t.Setenv("MCP_AUTH_TOKEN", "")
+	config, err := LoadFromEnv()
+	if err != nil {
+		t.Fatalf("LoadFromEnv failed: %v", err)
+	}
+	if config.MCPBindAddress != "127.0.0.1" {
+		t.Fatalf("expected loopback default, got %q", config.MCPBindAddress)
+	}
+	if err := config.ValidateHTTPAccess(); err != nil {
+		t.Fatalf("loopback should not require a token: %v", err)
+	}
+}
+
+func TestValidateHTTPAccessRequiresTokenOffLoopback(t *testing.T) {
+	config := &Config{MCPBindAddress: "0.0.0.0"}
+	if err := config.ValidateHTTPAccess(); err == nil {
+		t.Fatal("expected non-loopback bind without a token to fail")
+	}
+	config.MCPAuthToken = "secret"
+	if err := config.ValidateHTTPAccess(); err != nil {
+		t.Fatalf("non-loopback bind with token should pass: %v", err)
+	}
+}
+
 func TestGetEnvString(t *testing.T) {
 	tests := []struct {
 		name        string

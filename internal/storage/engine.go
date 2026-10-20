@@ -16,10 +16,11 @@ type SearchResult struct {
 
 // ChunkRecord holds chunk data for storage.
 type ChunkRecord struct {
-	Filepath string   // relative to index root, "/\" separators
-	ChunkID  int      // per-file chunk index, 0-based
-	Content  string   // raw chunk text (un-truncated)
-	Vector   []float32 // exactly 384 dims
+	Filepath   string    // relative to index root, "/\" separators
+	SourceRoot string    // owning source directory; empty for manually stored notes
+	ChunkID    int       // per-file chunk index, 0-based
+	Content    string    // raw chunk text (un-truncated)
+	Vector     []float32 // exactly 384 dims
 }
 
 // ErrChunkNotFound is returned when a chunk is not found.
@@ -37,6 +38,10 @@ type Engine interface {
 	// Insert upserts a batch of chunks. Point IDs are deterministic
 	// functions of (Filepath, ChunkID), so re-inserting the same pair is idempotent.
 	Insert(ctx context.Context, records []ChunkRecord) error
+	// ReplaceFile atomically replaces all records for a filepath.
+	ReplaceFile(ctx context.Context, filepath, sourceRoot string, records []ChunkRecord) error
+	// ListFilesUnderRoot returns indexed filepaths owned by sourceRoot.
+	ListFilesUnderRoot(ctx context.Context, sourceRoot string) ([]string, error)
 	// DeleteFile removes every chunk stored under `filepath` (no-op if none).
 	DeleteFile(ctx context.Context, filepath string) error
 	// DeleteCollection wipes the entire collection and its index.
