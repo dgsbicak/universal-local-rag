@@ -64,10 +64,11 @@ func (g *Generator) GenerateAccuracyCorpus(factCount int, distractorCount int) (
 
 	// 2. Generate Hard Negatives (same subject/action, different object/index)
 	for i := 0; i < factCount; i++ {
-		// For every fact, generate a 'near miss' - same subject and action, but a random object
-		subject, action, _ := g.parseFact(cases[i].Fact)
+		// Keep the relation and document shape similar while using a distinct
+		// entity; otherwise the answer-free query would be ambiguous.
+		_, action, _ := g.parseFact(cases[i].Fact)
 		negObj := g.getRandomObject()
-		negFact := fmt.Sprintf("%s %s %s (ID: %d)", subject, action, negObj, i+1000) // different ID
+		negFact := fmt.Sprintf("Related entity %04d %s %s (ID: %d)", i, action, negObj, i+1000)
 		content := g.generateContentWithFact(negFact, 2)
 		allDocs = append(allDocs, GeneratedDocument{
 			Content: content,
@@ -127,7 +128,7 @@ func (g *Generator) generateFact(index int, complexity int) string {
 	actions := []string{"is located in", "communicates through", "originated from", "protects", "controls"}
 	objects := []string{"the Andromeda galaxy", "a quantum processor", "the deep sea trenches", "a forgotten dimension", "the center of the sun"}
 
-	subject := subjects[g.rng.Intn(len(subjects))]
+	subject := fmt.Sprintf("%s %04d", subjects[g.rng.Intn(len(subjects))], index)
 	action := actions[g.rng.Intn(len(actions))]
 	object := objects[g.rng.Intn(len(objects))]
 
@@ -135,56 +136,33 @@ func (g *Generator) generateFact(index int, complexity int) string {
 }
 
 func (g *Generator) generateParaphrasedQuery(fact string) string {
-	subject, action, object := g.parseFact(fact)
-	id := ""
-	if parts := strings.SplitN(fact, "(ID:", 2); len(parts) == 2 {
-		id = strings.TrimSuffix(strings.TrimSpace(parts[1]), ")")
-	}
-	cleanSubject := strings.TrimPrefix(subject, "The ")
+	subject, action, _ := g.parseFact(fact)
 	switch action {
 	case "is located in":
-		return fmt.Sprintf("Where is %s based? The location is %s (record %s).", cleanSubject, object, id)
+		return fmt.Sprintf("Where is %s located?", subject)
 	case "communicates through":
-		return fmt.Sprintf("What does %s use to communicate? Look for %s in record %s.", cleanSubject, object, id)
+		return fmt.Sprintf("How does %s communicate?", subject)
 	case "originated from":
-		return fmt.Sprintf("Where did %s come from? Look for %s in record %s.", cleanSubject, object, id)
+		return fmt.Sprintf("What is the origin of %s?", subject)
 	case "protects":
-		return fmt.Sprintf("What does %s safeguard? The protected thing is %s (record %s).", cleanSubject, object, id)
+		return fmt.Sprintf("What does %s protect?", subject)
 	case "controls":
-		return fmt.Sprintf("What is governed by %s? Look for %s in record %s.", cleanSubject, object, id)
+		return fmt.Sprintf("What does %s control?", subject)
 	default:
-		return fmt.Sprintf("What fact connects %s with %s? Check record %s.", cleanSubject, object, id)
+		return fmt.Sprintf("What is known about %s?", subject)
 	}
 }
 
 func (g *Generator) parseFact(fact string) (string, string, string) {
-	parts := strings.Split(fact, " (ID:")
-	if len(parts) == 0 {
-		return "", "", ""
-	}
-
-	content := parts[0]
-	subjects := []string{"The planet", "A mysterious entity", "The ancient artifact", "The lost civilization", "A digital consciousness"}
+	content := strings.SplitN(fact, " (ID:", 2)[0]
 	actions := []string{"is located in", "communicates through", "originated from", "protects", "controls"}
-
-	for _, s := range subjects {
-		if strings.HasPrefix(content, s) {
-			remaining := strings.TrimPrefix(content, s)
-			remaining = strings.TrimSpace(remaining)
-			for _, a := range actions {
-				if strings.HasPrefix(remaining, a) {
-					obj := strings.TrimSpace(strings.TrimPrefix(remaining, a))
-					return s, a, obj
-				}
-			}
+	for _, action := range actions {
+		if index := strings.Index(content, action); index >= 0 {
+			subject := strings.TrimSpace(content[:index])
+			object := strings.TrimSpace(content[index+len(action):])
+			return subject, action, object
 		}
 	}
-
-	words := strings.Fields(content)
-	if len(words) >= 5 {
-		return words[0] + " " + words[1], words[2] + " " + words[3], words[4]
-	}
-
 	return content, "", ""
 }
 

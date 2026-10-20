@@ -21,6 +21,18 @@ The goal is to measure how efficiently the local RAG engine processes informatio
 - Requires: Qdrant (Docker) and ONNX Models.
 - Includes: Warmup phases, Qdrant index settling, and real resource telemetry.
 
+### Current integration benchmark behavior
+- Qdrant runs use a timestamped, isolated collection. The benchmark removes it
+  after a successful run unless `-keep-collection` is set.
+- Accuracy runs reset that collection before each corpus, use answer-free
+  questions and unique entity labels, and report the mean and standard
+  deviation across independently seeded corpora (`-accuracy-runs`, default 3).
+- The default accuracy corpus has 100 target facts, 100 hard negatives, and
+  250 distractors per run. Search scaling samples text from documents present
+  at each measured corpus size.
+- Output includes the checkpoint file hash, corpus sizes, seeds, result limit,
+  and collection name. Runtime memory fields are Go runtime readings, not RSS.
+
 ---
 
 ## 3. Component Architecture
@@ -39,7 +51,8 @@ Captures high-precision timing for every operation, broken down by **Stage** (Ch
     - **Hit Rate @ K**: Boolean match between query and ground truth fact.
     - **Advanced Metrics**: Recall@K, MRR (Mean Reciprocal Rank), nDCG.
     - **Negative Control**: False positive rate on non-matching queries.
-- `resources`: Peak RSS (Memory) and CPU utilization.
+- `resources`: Current Go runtime heap and system memory. These values are not
+  peak process RSS or CPU utilization.
 
 ### C. Aggregator (Statistical Engine)
 Computes meaningful distributions rather than simple averages:
@@ -68,7 +81,7 @@ Computes meaningful distributions rather than simple averages:
     - Discard initial ONNX/Qdrant calls to prevent outlier skew.
     - Poll Qdrant until collection optimization settles before measuring search performance.
 - [ ] **Metric Aggregator**: Struct for collecting results and calculating percentiles + memory stats.
-- [ ] **Support "Clean Start"**: Automatically wipe the Qdrant collection via `DeleteCollection`.
+- [x] **Isolated collection**: Create a per-run Qdrant collection and remove it after a successful run by default.
 
 ### Phase 3: Test Scenario Suites 🧪
 *Focus: Implementing actual logic for key performance scenarios.*

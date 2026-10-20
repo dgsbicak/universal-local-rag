@@ -26,14 +26,14 @@ benchmark: build-benchmark ## Run full benchmark (default settings)
 benchmark-fast: build-benchmark ## Quick benchmark with fewer documents
 	./bin/benchmark -count 5 -mock-embedder
 
-benchmark-qdrant: build-benchmark ## Run benchmark using Qdrant
-	./bin/benchmark -storage qdrant -clean
+benchmark-qdrant: build-benchmark ## Run benchmark using an isolated Qdrant collection
+	./bin/benchmark -storage qdrant
 
 benchmark-mock: build-benchmark ## Run benchmark using a mock embedder
 	./bin/benchmark -mock-embedder -count 5
 
 benchmark-verbose: build-benchmark ## Run benchmark with verbose accuracy output
-	./bin/benchmark -verbose -clean
+	./bin/benchmark -verbose
 
 test: ## Run all tests
 	go test ./...
@@ -98,4 +98,3 @@ fi
 	@echo "  Default Port:    22113"
 	@echo "  Default Timeout: 30 seconds"
 	@echo ""
-

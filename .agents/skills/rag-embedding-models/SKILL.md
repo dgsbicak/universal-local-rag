@@ -24,7 +24,9 @@ Use this skill before changing model-specific embedding behavior or an accuracy 
 
 - Generate facts with unique identifiers and queries that identify one target fact without repeating its full answer verbatim. Ensure distractors do not share the same target identifier.
 - Request at least as many search results as the largest reported `@K`, and test that invariant. Keep seeded generation deterministic so runs can be compared.
-- Report the corpus size, fact count, query count, model/checkpoint, and retrieval limits with benchmark results. Do not compare scores from materially different generated test sets as if only the embedding code changed.
+- Keep each benchmark run isolated from application data and prior runs; reset between independently seeded accuracy corpora.
+- Use answer-free queries that identify a unique entity without copying the target answer or a document ID. Make hard negatives challenging without making the query ambiguous.
+- Report corpus sizes, fact and query counts, seed per run, model/checkpoint identity, and retrieval limits. For generated data, repeat across seeds and report mean and variation. Do not compare scores from materially different test sets as if only the embedding code changed.
 
 ## Regression checks
 

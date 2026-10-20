@@ -83,11 +83,11 @@ func TestGenerator_GenerateAccuracyCorpusQueriesIdentifyFacts(t *testing.T) {
 		facts[testCase.Fact] = struct{}{}
 
 		_, _, object := gen.parseFact(testCase.Fact)
-		if !strings.Contains(testCase.Query, object) || strings.Contains(testCase.Query, strings.SplitN(testCase.Fact, " (ID:", 2)[0]) {
-			t.Errorf("query %q does not paraphrase and disambiguate its target fact %q", testCase.Query, testCase.Fact)
+		if strings.Contains(testCase.Query, object) || strings.Contains(testCase.Query, fmt.Sprintf("record %d", i)) {
+			t.Errorf("query %q leaks the answer or record ID for fact %q", testCase.Query, testCase.Fact)
 		}
-		if !strings.Contains(testCase.Query, fmt.Sprintf("record %d", i)) {
-			t.Errorf("query %q does not identify its record", testCase.Query)
+		if subject, _, _ := gen.parseFact(testCase.Fact); !strings.Contains(testCase.Query, subject) {
+			t.Errorf("query %q does not identify its target entity %q", testCase.Query, subject)
 		}
 		if !strings.Contains(testCase.Doc.Content, testCase.Fact) {
 			t.Errorf("document does not contain its ground-truth fact %q", testCase.Fact)

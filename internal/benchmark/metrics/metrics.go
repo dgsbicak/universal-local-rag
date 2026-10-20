@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -62,10 +63,19 @@ func (r *Report) Summary() {
 			total += d
 		}
 		mean := total / time.Duration(len(durations))
-		p50 := durations[len(durations)*50/100]
-		p95 := durations[len(durations)*95/100]
-		p99 := durations[len(durations)*99/100]
+		p50 := percentileNearestRank(durations, 0.50)
+		p95 := percentileNearestRank(durations, 0.95)
+		p99 := percentileNearestRank(durations, 0.99)
 
 		fmt.Printf("%-20s %-15v %-15v %-15v %-15v\n", name, mean, p50, p95, p99)
 	}
+}
+
+// percentileNearestRank returns the nearest-rank percentile of sorted values.
+func percentileNearestRank(sorted []time.Duration, percentile float64) time.Duration {
+	rank := int(math.Ceil(percentile*float64(len(sorted)))) - 1
+	if rank < 0 {
+		rank = 0
+	}
+	return sorted[rank]
 }
